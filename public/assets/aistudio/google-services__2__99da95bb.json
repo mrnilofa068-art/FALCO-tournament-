@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "508904979015",
+    "project_id": "falco-tournament",
+    "storage_bucket": "falco-tournament.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:508904979015:android:f4194b0732b660f1624f62",
+        "android_client_info": {
+          "package_name": "com.aistudio.flcotournament.xkqmtr"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC7rKoY-EDoBjrWEA_o_cQSmL8HZcdB8IU"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

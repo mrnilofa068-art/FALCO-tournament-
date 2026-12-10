@@ -1,0 +1,6 @@
+{
+  "name": "FLCO Tournament",
+  "description": "Free Fire esports tournament platform featuring sequential 10-digit User IDs, built-in wallet management, and a password-protected admin panel.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

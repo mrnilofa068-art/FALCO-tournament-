@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">FLCO Tournament</string>
+    <string name="tagline">Battle Royale Arena &amp; Esports Wallet</string>
+    <string name="login_title">Player Sign In</string>
+    <string name="register_title">Create Player Account</string>
+    <string name="admin_portal">Admin Panel</string>
+    <string name="user_id_label">10-Digit User ID</string>
+    <string name="password_10_label">Password (10 digits/chars)</string>
+    <string name="wallet_title">Arena Wallet</string>
+    <string name="tournaments_title">Tournaments</string>
+    <string name="my_matches_title">My Matches</string>
+    <string name="profile_title">Player Profile</string>
+</resources>

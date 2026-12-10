@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "Counter": {
+      "title": "Counter",
+      "description": "Sequential user ID counter tracking the next 10-digit player number.",
+      "type": "object",
+      "properties": {
+        "nextSeq": {
+          "type": "integer",
+          "description": "Next sequence number starting at 1 (formatted as 0000000001)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last increment."
+        }
+      },
+      "required": ["nextSeq", "updatedAt"]
+    },
+    "PlayerProfile": {
+      "title": "PlayerProfile",
+      "description": "Registered FLCO Tournament player profile with immutable 10-digit User ID and wallet balance.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "userId": { "type": "string" },
+        "sequenceNumber": { "type": "integer" },
+        "playerName": { "type": "string" },
+        "ffUid": { "type": "string" },
+        "accountPassword": { "type": "string" },
+        "walletBalance": { "type": "number" },
+        "totalWon": { "type": "number" },
+        "matchesPlayed": { "type": "integer" },
+        "screenshotConfirmed": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authUid",
+        "userId",
+        "sequenceNumber",
+        "playerName",
+        "ffUid",
+        "accountPassword",
+        "walletBalance",
+        "totalWon",
+        "matchesPlayed",
+        "screenshotConfirmed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Tournament": {
+      "title": "Tournament",
+      "description": "Free Fire tournament event with entry fee, prize pool, room credentials, and slots.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string" },
+        "mode": { "type": "string", "enum": ["BR Solo", "BR Duo", "BR Squad", "CS 4v4"] },
+        "mapName": { "type": "string", "enum": ["Bermuda", "Purgatory", "Kalahari", "Nexterra"] },
+        "entryFee": { "type": "number" },
+        "prizePool": { "type": "number" },
+        "perKillReward": { "type": "number" },
+        "maxSlots": { "type": "integer" },
+        "joinedCount": { "type": "integer" },
+        "matchTimeText": { "type": "string" },
+        "status": { "type": "string", "enum": ["UPCOMING", "LIVE", "COMPLETED"] },
+        "roomId": { "type": "string" },
+        "roomPassword": { "type": "string" },
+        "rulesSummary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "title",
+        "mode",
+        "mapName",
+        "entryFee",
+        "prizePool",
+        "perKillReward",
+        "maxSlots",
+        "joinedCount",
+        "matchTimeText",
+        "status",
+        "roomId",
+        "roomPassword",
+        "rulesSummary",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Player entry record for a tournament match.",
+      "type": "object",
+      "properties": {
+        "tournamentId": { "type": "string" },
+        "authUid": { "type": "string" },
+        "userId": { "type": "string" },
+        "inGameName": { "type": "string" },
+        "ffUid": { "type": "string" },
+        "slotNumber": { "type": "integer" },
+        "killsAwarded": { "type": "integer" },
+        "prizeWon": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tournamentId",
+        "authUid",
+        "userId",
+        "inGameName",
+        "ffUid",
+        "slotNumber",
+        "killsAwarded",
+        "prizeWon",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Wallet ledger record for deposits, withdrawals, entry fees, and prizes.",
+      "type": "object",
+      "properties": {
+        "authUid": { "type": "string" },
+        "userId": { "type": "string" },
+        "type": {
+          "type": "string",
+          "enum": ["DEPOSIT", "WITHDRAW", "ENTRY_FEE", "PRIZE", "REFUND", "ADMIN_CREDIT"]
+        },
+        "amount": { "type": "number" },
+        "method": { "type": "string" },
+        "accountOrSender": { "type": "string" },
+        "referenceCode": { "type": "string" },
+        "status": {
+          "type": "string",
+          "enum": ["PENDING", "APPROVED", "REJECTED", "COMPLETED"]
+        },
+        "note": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "authUid",
+        "userId",
+        "type",
+        "amount",
+        "method",
+        "accountOrSender",
+        "referenceCode",
+        "status",
+        "note",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/counters/users": {
+      "schema": { "$ref": "#/entities/Counter" },
+      "description": "Atomic sequential counter for 10-digit User IDs."
+    },
+    "/players/{authUid}": {
+      "schema": { "$ref": "#/entities/PlayerProfile" },
+      "description": "User profiles keyed by Firebase Auth UID."
+    },
+    "/tournaments/{tournamentId}": {
+      "schema": { "$ref": "#/entities/Tournament" },
+      "description": "Free Fire tournaments."
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "#/entities/Registration" },
+      "description": "Tournament registrations keyed by tournamentId_authUid."
+    },
+    "/wallet_transactions/{txId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Wallet deposits, withdrawals, match fees, and prize payouts."
+    }
+  }
+}
