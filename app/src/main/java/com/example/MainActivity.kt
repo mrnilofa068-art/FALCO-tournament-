@@ -11,7 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
@@ -54,6 +56,7 @@ import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.UserEntity
 import com.example.data.local.WalletTransactionEntity
+import com.example.data.preferences.PaymentNumbers
 import com.example.ui.FlcoViewModel
 import com.example.ui.UiNotice
 import com.example.ui.screens.AdminPanelScreen
@@ -103,6 +106,9 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
     val allUsers by viewModel.allUsers.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val savedCardPath by viewModel.savedCardPath.collectAsStateWithLifecycle()
+    val authError by viewModel.authError.collectAsStateWithLifecycle()
+    val paymentNumbers by viewModel.paymentNumbers.collectAsStateWithLifecycle()
+    val allPaymentTokens by viewModel.allPaymentTokens.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
     var lastNoticeIsError by remember { mutableIntStateOf(0) }
@@ -132,12 +138,17 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
                     allRegistrations = allRegistrations,
                     allTransactions = allTransactions,
                     allUsers = allUsers,
+                    paymentNumbers = paymentNumbers,
+                    paymentTokens = allPaymentTokens,
                     onCreateTournament = viewModel::createTournament,
                     onUpdateRoomAndStatus = viewModel::updateTournamentRoomAndStatus,
                     onDeleteTournament = viewModel::deleteTournament,
                     onAwardPrize = viewModel::awardPrizeToParticipant,
                     onApproveTransaction = viewModel::approveTransaction,
                     onRejectTransaction = viewModel::rejectTransaction,
+                    onSavePaymentNumbers = viewModel::savePaymentNumbers,
+                    onAddPaymentToken = viewModel::adminAddPaymentToken,
+                    onDeletePaymentToken = viewModel::deletePaymentToken,
                     onAdjustUserWallet = viewModel::adminAdjustUserWallet,
                     onResetUserPassword = viewModel::adminResetUserPassword,
                     onChangeAdminPassword = viewModel::changeAdminPassword,
@@ -165,6 +176,7 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
                     allRegistrations = allRegistrations,
                     userRegistrations = userRegistrations,
                     userTransactions = userTransactions,
+                    paymentNumbers = paymentNumbers,
                     onJoinTournament = { tId, ign, uid -> viewModel.joinTournament(user.userId, tId, ign, uid) },
                     onRequestDeposit = { amt, method, sender, trx ->
                         viewModel.requestDeposit(user.userId, amt, method, sender, trx)
@@ -184,6 +196,8 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
                 AuthScreen(
                     nextUserIdPreview = nextUserIdPreview,
                     isBusy = isBusy,
+                    authError = authError,
+                    onClearError = viewModel::clearAuthError,
                     onLoginUser = viewModel::loginUser,
                     onRegisterUser = viewModel::registerUser,
                     onLoginAdmin = viewModel::loginAdmin
@@ -195,6 +209,8 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
             hostState = snackbarHostState,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .imePadding()
                 .padding(bottom = 84.dp, start = 16.dp, end = 16.dp)
         ) { data ->
             Snackbar(
@@ -214,6 +230,7 @@ private fun UserMainShell(
     allRegistrations: List<RegistrationEntity>,
     userRegistrations: List<RegistrationEntity>,
     userTransactions: List<WalletTransactionEntity>,
+    paymentNumbers: PaymentNumbers,
     onJoinTournament: (Long, String, String) -> Unit,
     onRequestDeposit: (String, String, String, String) -> Unit,
     onRequestWithdraw: (String, String, String) -> Unit,
@@ -319,6 +336,7 @@ private fun UserMainShell(
                 2 -> WalletScreen(
                     user = user,
                     transactions = userTransactions,
+                    paymentNumbers = paymentNumbers,
                     onRequestDeposit = onRequestDeposit,
                     onRequestWithdraw = onRequestWithdraw
                 )

@@ -8,7 +8,9 @@ import com.example.data.local.FlcoDatabase
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.UserEntity
+import com.example.data.local.VerifiedPaymentTokenEntity
 import com.example.data.local.WalletTransactionEntity
+import com.example.data.preferences.PaymentNumbers
 import com.example.data.preferences.SessionPreferences
 import com.example.data.preferences.SessionState
 import com.example.data.repository.FlcoRepository
@@ -82,36 +84,56 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     val allTransactions: StateFlow<List<WalletTransactionEntity>> = repository.allTransactionsFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val paymentNumbers: StateFlow<PaymentNumbers> = repository.paymentNumbersFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PaymentNumbers())
+
+    val allPaymentTokens: StateFlow<List<VerifiedPaymentTokenEntity>> = repository.allPaymentTokensFlow
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private val _savedCardPath = MutableStateFlow<String?>(null)
     val savedCardPath: StateFlow<String?> = _savedCardPath.asStateFlow()
 
+    private val _authError = MutableStateFlow<String?>(null)
+    val authError: StateFlow<String?> = _authError.asStateFlow()
+
     private val _notices = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     val notices = _notices.asSharedFlow()
 
     init {
         viewModelScope.launch {
-            repository.clearStaleSessionIfMissing()
-            repository.ensureSeedTournaments()
+            runCatching {
+                repository.clearStaleSessionIfMissing()
+                repository.ensureSeedTournaments()
+            }
         }
     }
 
+    fun clearAuthError() {
+        _authError.value = null
+    }
+
     fun registerUser(playerName: String, ffUid: String, password: String, confirmPassword: String) {
+        _authError.value = null
         if (password != confirmPassword) {
-            emitError("Passwords do not match.")
+            _authError.value = "Passwords do not match."
             return
         }
         viewModelScope.launch {
             _isBusy.value = true
             _savedCardPath.value = null
-            val res = repository.registerUser(playerName, ffUid, password)
-            _isBusy.value = false
-            res.onSuccess { user ->
-                emitSuccess("Account ${user.userId} created! Please take a screenshot.")
-            }.onFailure { err ->
-                emitError(err.message ?: "Registration failed.")
+            try {
+                val res = repository.registerUser(playerName, ffUid, password)
+                res.onSuccess { user ->
+                    _authError.value = null
+                    emitSuccess("Account ${user.userId} created! Please take a screenshot.")
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Registration failed."
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
@@ -119,13 +141,16 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     fun downloadRecoveryCard(context: Context, user: UserEntity) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = CredentialsImageExporter.saveRecoveryCardToGallery(context, user)
-            _isBusy.value = false
-            result.onSuccess { path ->
-                _savedCardPath.value = path
-                emitSuccess("Saved to $path")
-            }.onFailure { err ->
-                emitError(err.message ?: "Could not save recovery image.")
+            try {
+                val result = CredentialsImageExporter.saveRecoveryCardToGallery(context, user)
+                result.onSuccess { path ->
+                    _savedCardPath.value = path
+                    emitSuccess("Saved to $path")
+                }.onFailure { err ->
+                    emitError(err.message ?: "Could not save recovery image.")
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
@@ -137,40 +162,53 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.completeMandatoryRecoveryDownload(userId)
-            _isBusy.value = false
-            res.onSuccess {
-                _savedCardPath.value = null
-                emitSuccess("Welcome to FLCO Tournament!")
-            }.onFailure { err ->
-                emitError(err.message ?: "Failed to complete setup.")
+            try {
+                val res = repository.completeMandatoryRecoveryDownload(userId)
+                res.onSuccess {
+                    _savedCardPath.value = null
+                    emitSuccess("Welcome to FLCO Tournament!")
+                }.onFailure { err ->
+                    emitError(err.message ?: "Failed to complete setup.")
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
 
     fun loginUser(userId: String, password: String) {
+        _authError.value = null
         viewModelScope.launch {
             _isBusy.value = true
             _savedCardPath.value = null
-            val res = repository.loginUser(userId, password)
-            _isBusy.value = false
-            res.onSuccess {
-                emitSuccess("Please take a screenshot before continuing.")
-            }.onFailure { err ->
-                emitError(err.message ?: "Sign in failed.")
+            try {
+                val res = repository.loginUser(userId, password)
+                res.onSuccess {
+                    _authError.value = null
+                    emitSuccess("Please take a screenshot before continuing.")
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Sign in failed."
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
 
     fun loginAdmin(password: String) {
+        _authError.value = null
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.loginAdmin(password)
-            _isBusy.value = false
-            res.onSuccess {
-                emitSuccess("Admin Panel unlocked")
-            }.onFailure { err ->
-                emitError(err.message ?: "Admin login failed.")
+            try {
+                val res = repository.loginAdmin(password)
+                res.onSuccess {
+                    _authError.value = null
+                    emitSuccess("Admin Panel unlocked")
+                }.onFailure { err ->
+                    _authError.value = err.message ?: "Admin login failed."
+                }
+            } finally {
+                _isBusy.value = false
             }
         }
     }
@@ -178,6 +216,7 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     fun logout() {
         viewModelScope.launch {
             _savedCardPath.value = null
+            _authError.value = null
             repository.logout()
         }
     }
@@ -211,8 +250,49 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             repository.requestDeposit(userId, amount, method, senderNumber, trxId)
-                .onSuccess { emitSuccess("Deposit request submitted for admin approval.") }
+                .onSuccess { outcome ->
+                    if (outcome.autoApproved) {
+                        emitSuccess("Auto-verified! ৳${outcome.amount.toInt()} added to your wallet instantly!")
+                    } else {
+                        emitSuccess("Submitted! Wallet updates automatically once TrxID ${outcome.trxId} is verified.")
+                    }
+                }
                 .onFailure { emitError(it.message ?: "Deposit request failed.") }
+        }
+    }
+
+    fun savePaymentNumbers(bkash: String, nagad: String, rocket: String, binancePay: String) {
+        viewModelScope.launch {
+            repository.savePaymentNumbers(
+                PaymentNumbers(
+                    bkash = bkash,
+                    nagad = nagad,
+                    rocket = rocket,
+                    binancePay = binancePay
+                )
+            )
+                .onSuccess { emitSuccess("Payment receive numbers saved!") }
+                .onFailure { emitError(it.message ?: "Could not save payment numbers.") }
+        }
+    }
+
+    fun adminAddPaymentToken(method: String, trxId: String, amountText: String, senderHint: String = "") {
+        val amount = amountText.toDoubleOrNull()
+        if (amount == null || amount <= 0) {
+            emitError("Enter a valid positive amount.")
+            return
+        }
+        viewModelScope.launch {
+            repository.adminAddPaymentToken(method, trxId, amount, senderHint)
+                .onSuccess { msg -> emitSuccess(msg) }
+                .onFailure { emitError(it.message ?: "Could not save TrxID token.") }
+        }
+    }
+
+    fun deletePaymentToken(token: VerifiedPaymentTokenEntity) {
+        viewModelScope.launch {
+            repository.deletePaymentToken(token)
+            emitSuccess("TrxID token removed")
         }
     }
 

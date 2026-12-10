@@ -20,13 +20,32 @@ data class SessionState(
     val isAdminLoggedIn: Boolean = false
 )
 
+data class PaymentNumbers(
+    val bkash: String = "",
+    val nagad: String = "",
+    val rocket: String = "",
+    val binancePay: String = ""
+) {
+    fun forMethod(method: String): String = when (method) {
+        "bKash" -> bkash
+        "Nagad" -> nagad
+        "Rocket" -> rocket
+        "Binance Pay" -> binancePay
+        else -> ""
+    }
+}
+
 class SessionPreferences(private val context: Context) {
     companion object {
         private val KEY_LOGGED_IN_USER_ID = stringPreferencesKey("logged_in_user_id")
         private val KEY_PENDING_RECOVERY_USER_ID = stringPreferencesKey("pending_recovery_user_id")
         private val KEY_IS_ADMIN_LOGGED_IN = booleanPreferencesKey("is_admin_logged_in")
-        private val KEY_ADMIN_PASSWORD = stringPreferencesKey("admin_password")
-        const val DEFAULT_ADMIN_PASSWORD = "sam1234"
+        private val KEY_ADMIN_PASSWORD = stringPreferencesKey("admin_password_10digit")
+        private val KEY_BKASH_NUMBER = stringPreferencesKey("pay_bkash_number")
+        private val KEY_NAGAD_NUMBER = stringPreferencesKey("pay_nagad_number")
+        private val KEY_ROCKET_NUMBER = stringPreferencesKey("pay_rocket_number")
+        private val KEY_BINANCE_ID = stringPreferencesKey("pay_binance_id")
+        const val DEFAULT_ADMIN_PASSWORD = "1122334455"
     }
 
     val sessionFlow: Flow<SessionState> = context.sessionDataStore.data.map { prefs ->
@@ -36,6 +55,24 @@ class SessionPreferences(private val context: Context) {
             pendingRecoveryUserId = prefs[KEY_PENDING_RECOVERY_USER_ID],
             isAdminLoggedIn = prefs[KEY_IS_ADMIN_LOGGED_IN] ?: false
         )
+    }
+
+    val paymentNumbersFlow: Flow<PaymentNumbers> = context.sessionDataStore.data.map { prefs ->
+        PaymentNumbers(
+            bkash = prefs[KEY_BKASH_NUMBER] ?: "",
+            nagad = prefs[KEY_NAGAD_NUMBER] ?: "",
+            rocket = prefs[KEY_ROCKET_NUMBER] ?: "",
+            binancePay = prefs[KEY_BINANCE_ID] ?: ""
+        )
+    }
+
+    suspend fun setPaymentNumbers(numbers: PaymentNumbers) {
+        context.sessionDataStore.edit { prefs ->
+            prefs[KEY_BKASH_NUMBER] = numbers.bkash.trim()
+            prefs[KEY_NAGAD_NUMBER] = numbers.nagad.trim()
+            prefs[KEY_ROCKET_NUMBER] = numbers.rocket.trim()
+            prefs[KEY_BINANCE_ID] = numbers.binancePay.trim()
+        }
     }
 
     suspend fun setLoggedInUser(userId: String) {

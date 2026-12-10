@@ -3,6 +3,7 @@ package com.example.ui.screens
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,6 +28,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Key
@@ -586,14 +588,16 @@ private fun JoinTournamentDialog(
                         value = ign,
                         onValueChange = { ign = it },
                         label = { Text("Free Fire In-Game Name") },
+                        trailingIcon = { PasteIconButton(onPaste = { ign = it.replace("\n", "").trim() }) },
                         singleLine = true,
                         colors = flcoFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = ffUid,
-                        onValueChange = { ffUid = it },
+                        onValueChange = { ffUid = sanitizeDigitsInput(it, 15) },
                         label = { Text("Free Fire UID") },
+                        trailingIcon = { PasteIconButton(onPaste = { ffUid = sanitizeDigitsInput(it, 15) }) },
                         singleLine = true,
                         colors = flcoFieldColors(),
                         modifier = Modifier.fillMaxWidth()
@@ -835,4 +839,58 @@ fun EmptyArenaCard(title: String, subtitle: String) {
 fun copyText(context: Context, label: String, text: String) {
     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
     cm.setPrimaryClip(ClipData.newPlainText(label, text))
+}
+
+fun readClipboardText(context: Context): String? {
+    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return null
+    val clip = cm.primaryClip ?: return null
+    if (clip.itemCount <= 0) return null
+    val text = clip.getItemAt(0).coerceToText(context)?.toString()
+    return text?.takeIf { it.isNotBlank() }
+}
+
+@Composable
+fun PasteIconButton(
+    onPaste: (String) -> Unit,
+    tint: Color = CyberGold,
+    contentDescription: String = "Paste"
+) {
+    val context = LocalContext.current
+    IconButton(
+        onClick = {
+            val clipText = readClipboardText(context)
+            if (clipText != null) {
+                onPaste(clipText)
+            } else {
+                Toast.makeText(context, "Clipboard is empty", Toast.LENGTH_SHORT).show()
+            }
+        }
+    ) {
+        Icon(
+            imageVector = Icons.Default.ContentPaste,
+            contentDescription = contentDescription,
+            tint = tint
+        )
+    }
+}
+
+fun sanitizePasswordInput(current: String, incoming: String): String {
+    val noNewlines = incoming.replace("\r", "").replace("\n", "")
+    if (noNewlines.length <= 10) return noNewlines
+    val isPaste = noNewlines.length - current.length > 1 || current.isEmpty()
+    return if (isPaste) {
+        noNewlines.trim().take(10)
+    } else {
+        current
+    }
+}
+
+fun sanitizeDigitsInput(incoming: String, maxLen: Int): String {
+    return incoming.filter { it.isDigit() }.take(maxLen)
+}
+
+fun sanitizePhonePaste(incoming: String): String {
+    val cleaned = incoming.replace("\r", "").replace("\n", "").trim()
+    val noPrefix = if (cleaned.startsWith("+88")) cleaned.removePrefix("+88") else cleaned
+    return noPrefix.replace(" ", "").replace("-", "")
 }

@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 @Entity(tableName = "users")
@@ -59,6 +60,22 @@ data class WalletTransactionEntity(
     val referenceCode: String,
     val status: String,
     val note: String = "",
+    val createdAt: Long = System.currentTimeMillis()
+)
+
+@Entity(
+    tableName = "verified_payment_tokens",
+    indices = [Index(value = ["method", "trxId"], unique = true)]
+)
+data class VerifiedPaymentTokenEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val method: String,
+    val trxId: String,
+    val amount: Double,
+    val senderHint: String = "",
+    val isClaimed: Boolean = false,
+    val claimedByUserId: String? = null,
+    val claimedAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.automirrored.filled.ReceiptLong
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.AddCircle
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.AlertDialog
@@ -40,6 +42,7 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -57,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +72,7 @@ import com.example.data.local.TransactionStatus
 import com.example.data.local.TransactionType
 import com.example.data.local.UserEntity
 import com.example.data.local.WalletTransactionEntity
+import com.example.data.preferences.PaymentNumbers
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
@@ -94,6 +99,7 @@ import java.util.Locale
 fun WalletScreen(
     user: UserEntity,
     transactions: List<WalletTransactionEntity>,
+    paymentNumbers: PaymentNumbers,
     onRequestDeposit: (String, String, String, String) -> Unit,
     onRequestWithdraw: (String, String, String) -> Unit
 ) {
@@ -276,6 +282,7 @@ fun WalletScreen(
 
     if (showDepositDialog) {
         DepositDialog(
+            paymentNumbers = paymentNumbers,
             onDismiss = { showDepositDialog = false },
             onSubmit = { amount, method, sender, trxId ->
                 onRequestDeposit(amount, method, sender, trxId)
@@ -378,23 +385,31 @@ private fun TransactionRowCard(tx: WalletTransactionEntity) {
 
 @Composable
 private fun DepositDialog(
+    paymentNumbers: PaymentNumbers,
     onDismiss: () -> Unit,
     onSubmit: (String, String, String, String) -> Unit
 ) {
+    val context = LocalContext.current
     val methods = listOf("bKash", "Nagad", "Rocket", "Binance Pay")
     var selectedMethod by remember { mutableStateOf(methods.first()) }
     var amount by remember { mutableStateOf("") }
     var senderNumber by remember { mutableStateOf("") }
     var trxId by remember { mutableStateOf("") }
+    var copiedFeedback by remember { mutableStateOf(false) }
+
+    val receiveNumber = paymentNumbers.forMethod(selectedMethod)
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SlateSurface,
         title = { Text("Add Money to Wallet", style = MaterialTheme.typography.headlineMedium, color = TextPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Select payment method and submit your TrxID. Admin approves deposits into your wallet.",
+                    text = "Send money to the number below, then submit your TrxID. Matched TrxIDs credit your wallet automatically!",
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -405,7 +420,10 @@ private fun DepositDialog(
                     methods.forEach { method ->
                         FilterChip(
                             selected = selectedMethod == method,
-                            onClick = { selectedMethod = method },
+                            onClick = {
+                                selectedMethod = method
+                                copiedFeedback = false
+                            },
                             label = { Text(method) },
                             colors = FilterChipDefaults.filterChipColors(
                                 selectedContainerColor = EmberOrange,
@@ -414,10 +432,63 @@ private fun DepositDialog(
                         )
                     }
                 }
+
+                Surface(
+                    color = SlateSurfaceElevated,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.55f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "SEND MONEY TO (${selectedMethod.uppercase()})",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = CyberGold
+                            )
+                            Text(
+                                text = receiveNumber.ifBlank { "Not set yet by Admin" },
+                                fontFamily = JetBrainsMonoFontFamily,
+                                fontWeight = FontWeight.Bold,
+                                color = if (receiveNumber.isBlank()) TextMuted else TextPrimary
+                            )
+                            if (copiedFeedback) {
+                                Text("Number copied!", style = MaterialTheme.typography.labelSmall, color = NeonEmerald)
+                            }
+                        }
+                        if (receiveNumber.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    copyText(context, "$selectedMethod Number", receiveNumber)
+                                    copiedFeedback = true
+                                }
+                            ) {
+                                Icon(
+                                    Icons.Default.ContentCopy,
+                                    contentDescription = "Copy payment number",
+                                    tint = CyberGold
+                                )
+                            }
+                        }
+                    }
+                }
+
                 OutlinedTextField(
                     value = amount,
-                    onValueChange = { amount = it },
+                    onValueChange = { amount = it.filter { ch -> ch.isDigit() || ch == '.' } },
                     label = { Text("Amount (৳)") },
+                    trailingIcon = {
+                        PasteIconButton(
+                            onPaste = { pasted -> amount = pasted.filter { ch -> ch.isDigit() || ch == '.' } },
+                            contentDescription = "Paste Amount"
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     colors = flcoFieldColors(),
@@ -425,16 +496,28 @@ private fun DepositDialog(
                 )
                 OutlinedTextField(
                     value = senderNumber,
-                    onValueChange = { senderNumber = it },
-                    label = { Text("Sender Number / Wallet ID") },
+                    onValueChange = { senderNumber = it.replace("\r", "").replace("\n", "") },
+                    label = { Text("Your Sender Number / Wallet ID") },
+                    trailingIcon = {
+                        PasteIconButton(
+                            onPaste = { pasted -> senderNumber = sanitizePhonePaste(pasted) },
+                            contentDescription = "Paste Sender Number"
+                        )
+                    },
                     singleLine = true,
                     colors = flcoFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("deposit_sender_input")
                 )
                 OutlinedTextField(
                     value = trxId,
-                    onValueChange = { trxId = it },
+                    onValueChange = { trxId = it.replace("\r", "").replace("\n", "") },
                     label = { Text("Transaction ID (TrxID)") },
+                    trailingIcon = {
+                        PasteIconButton(
+                            onPaste = { pasted -> trxId = pasted.replace("\r", "").replace("\n", "").trim().uppercase() },
+                            contentDescription = "Paste TrxID"
+                        )
+                    },
                     singleLine = true,
                     colors = flcoFieldColors(),
                     modifier = Modifier.fillMaxWidth().testTag("deposit_trx_input")
@@ -447,7 +530,7 @@ private fun DepositDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
                 modifier = Modifier.testTag("deposit_submit_button")
             ) {
-                Text("Submit Deposit")
+                Text("Submit & Verify")
             }
         },
         dismissButton = {
@@ -493,8 +576,14 @@ private fun WithdrawDialog(
                 }
                 OutlinedTextField(
                     value = amount,
-                    onValueChange = { amount = it },
+                    onValueChange = { amount = it.filter { ch -> ch.isDigit() || ch == '.' } },
                     label = { Text("Withdraw Amount (৳)") },
+                    trailingIcon = {
+                        PasteIconButton(
+                            onPaste = { pasted -> amount = pasted.filter { ch -> ch.isDigit() || ch == '.' } },
+                            contentDescription = "Paste Withdraw Amount"
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     colors = flcoFieldColors(),
@@ -502,8 +591,14 @@ private fun WithdrawDialog(
                 )
                 OutlinedTextField(
                     value = receiverNumber,
-                    onValueChange = { receiverNumber = it },
+                    onValueChange = { receiverNumber = it.replace("\r", "").replace("\n", "") },
                     label = { Text("Receiver Account Number") },
+                    trailingIcon = {
+                        PasteIconButton(
+                            onPaste = { pasted -> receiverNumber = sanitizePhonePaste(pasted) },
+                            contentDescription = "Paste Receiver Number"
+                        )
+                    },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     colors = flcoFieldColors(),
@@ -681,16 +776,22 @@ fun ProfileScreen(
                     )
                     OutlinedTextField(
                         value = newName,
-                        onValueChange = { newName = it },
+                        onValueChange = { newName = it.replace("\r", "").replace("\n", "") },
                         label = { Text("In-Game Name") },
+                        trailingIcon = {
+                            PasteIconButton(onPaste = { pasted -> newName = pasted.replace("\r", "").replace("\n", "").trim() })
+                        },
                         singleLine = true,
                         colors = flcoFieldColors(),
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = newUid,
-                        onValueChange = { newUid = it },
+                        onValueChange = { newUid = sanitizeDigitsInput(it, 15) },
                         label = { Text("Free Fire UID") },
+                        trailingIcon = {
+                            PasteIconButton(onPaste = { pasted -> newUid = sanitizeDigitsInput(pasted, 15) })
+                        },
                         singleLine = true,
                         colors = flcoFieldColors(),
                         modifier = Modifier.fillMaxWidth()

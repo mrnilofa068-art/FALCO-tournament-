@@ -10,9 +10,10 @@ import androidx.room.RoomDatabase
         UserEntity::class,
         TournamentEntity::class,
         RegistrationEntity::class,
-        WalletTransactionEntity::class
+        WalletTransactionEntity::class,
+        VerifiedPaymentTokenEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = false
 )
 abstract class FlcoDatabase : RoomDatabase() {
@@ -20,6 +21,7 @@ abstract class FlcoDatabase : RoomDatabase() {
     abstract fun tournamentDao(): TournamentDao
     abstract fun registrationDao(): RegistrationDao
     abstract fun walletTransactionDao(): WalletTransactionDao
+    abstract fun verifiedPaymentTokenDao(): VerifiedPaymentTokenDao
 
     companion object {
         @Volatile

@@ -8,13 +8,28 @@ import com.example.data.local.TournamentStatus
 import com.example.data.local.TransactionStatus
 import com.example.data.local.TransactionType
 import com.example.data.local.UserEntity
+import com.example.data.local.VerifiedPaymentTokenEntity
 import com.example.data.local.WalletTransactionEntity
+import com.example.data.preferences.PaymentNumbers
 import com.example.data.preferences.SessionPreferences
 import com.example.data.preferences.SessionState
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlin.math.abs
+
+data class DepositOutcome(
+    val autoApproved: Boolean,
+    val amount: Double,
+    val trxId: String
+)
+
+data class ParsedPaymentSms(
+    val method: String,
+    val amountText: String,
+    val trxId: String,
+    val senderHint: String
+)
 
 class FlcoRepository(
     private val db: FlcoDatabase,
@@ -24,12 +39,15 @@ class FlcoRepository(
     private val tournamentDao = db.tournamentDao()
     private val registrationDao = db.registrationDao()
     private val transactionDao = db.walletTransactionDao()
+    private val tokenDao = db.verifiedPaymentTokenDao()
 
     val sessionFlow: Flow<SessionState> = sessionPrefs.sessionFlow
+    val paymentNumbersFlow: Flow<PaymentNumbers> = sessionPrefs.paymentNumbersFlow
     val allTournamentsFlow: Flow<List<TournamentEntity>> = tournamentDao.observeAllTournaments()
     val allRegistrationsFlow: Flow<List<RegistrationEntity>> = registrationDao.observeAllRegistrations()
     val allUsersFlow: Flow<List<UserEntity>> = userDao.observeAllUsers()
     val allTransactionsFlow: Flow<List<WalletTransactionEntity>> = transactionDao.observeAllTransactions()
+    val allPaymentTokensFlow: Flow<List<VerifiedPaymentTokenEntity>> = tokenDao.observeAllTokens()
 
     val nextUserIdPreviewFlow: Flow<String> = userDao.observeMaxSequenceNumber().map { maxSeq ->
         formatSequentialUserId((maxSeq ?: 0L) + 1L)
@@ -132,13 +150,15 @@ class FlcoRepository(
             cleanId.padStart(10, '0')
         } else cleanId
 
-        val user = userDao.getUserById(normalizedId)
-            ?: return Result.failure(IllegalArgumentException("User ID $normalizedId not found."))
-        if (user.password != password) {
-            return Result.failure(IllegalArgumentException("Incorrect 10-character password."))
+        return runCatching {
+            val user = userDao.getUserById(normalizedId)
+                ?: throw IllegalArgumentException("User ID $normalizedId not found. Create a New ID first.")
+            if (user.password != password) {
+                throw IllegalArgumentException("Incorrect 10-character password.")
+            }
+            sessionPrefs.setPendingRecoveryUser(user.userId)
+            user
         }
-        sessionPrefs.setPendingRecoveryUser(user.userId)
-        return Result.success(user)
     }
 
     suspend fun completeMandatoryRecoveryDownload(userId: String): Result<Unit> = runCatching {
@@ -147,24 +167,35 @@ class FlcoRepository(
         sessionPrefs.setLoggedInUser(userId)
     }
 
-    suspend fun loginAdmin(password: String): Result<Unit> {
+    suspend fun loginAdmin(password: String): Result<Unit> = runCatching {
+        val cleanPass = password.trim()
+        if (cleanPass.isEmpty()) {
+            throw IllegalArgumentException("Enter the 10-digit admin password (default: 1122334455).")
+        }
         val expected = sessionPrefs.getAdminPassword()
-        if (password != expected) {
-            return Result.failure(IllegalArgumentException("Invalid admin password."))
+        val isDefaultWithKeyboardQuirk = expected == SessionPreferences.DEFAULT_ADMIN_PASSWORD &&
+            cleanPass.replace(" ", "").equals(expected, ignoreCase = true)
+        if (cleanPass != expected && !isDefaultWithKeyboardQuirk) {
+            val hint = if (expected == SessionPreferences.DEFAULT_ADMIN_PASSWORD) {
+                "Invalid admin password (entered ${cleanPass.length}/10 chars; default: 1122334455). Tap the eye icon to verify."
+            } else {
+                "Invalid admin password (entered ${cleanPass.length}/10 chars). Tap the eye icon to verify."
+            }
+            throw IllegalArgumentException(hint)
         }
         sessionPrefs.setAdminLoggedIn(true)
-        return Result.success(Unit)
     }
 
     suspend fun changeAdminPassword(currentPassword: String, newPassword: String): Result<Unit> {
         val expected = sessionPrefs.getAdminPassword()
-        if (currentPassword != expected) {
+        if (currentPassword.trim() != expected) {
             return Result.failure(IllegalArgumentException("Current admin password is incorrect."))
         }
-        if (newPassword.length < 4) {
-            return Result.failure(IllegalArgumentException("New password must be at least 4 characters."))
+        val cleanNew = newPassword.trim()
+        if (cleanNew.length != 10) {
+            return Result.failure(IllegalArgumentException("New admin password must be exactly 10 digits or characters."))
         }
-        sessionPrefs.setAdminPassword(newPassword)
+        sessionPrefs.setAdminPassword(cleanNew)
         return Result.success(Unit)
     }
 
@@ -258,32 +289,149 @@ class FlcoRepository(
         }
     }
 
+    suspend fun savePaymentNumbers(numbers: PaymentNumbers): Result<Unit> = runCatching {
+        sessionPrefs.setPaymentNumbers(numbers)
+    }
+
+    suspend fun adminAddPaymentToken(
+        method: String,
+        trxId: String,
+        amount: Double,
+        senderHint: String = ""
+    ): Result<String> {
+        val cleanTrx = trxId.trim().uppercase().replace(" ", "")
+        if (cleanTrx.length < 4) {
+            return Result.failure(IllegalArgumentException("Enter a valid TrxID (at least 4 characters)."))
+        }
+        if (amount <= 0) {
+            return Result.failure(IllegalArgumentException("Enter a valid positive amount."))
+        }
+        return runCatching {
+            db.withTransaction {
+                if (tokenDao.getByMethodAndTrxId(method, cleanTrx) != null) {
+                    error("TrxID $cleanTrx for $method is already recorded.")
+                }
+                if (transactionDao.findDepositByMethodTrxStatus(method, cleanTrx, TransactionStatus.APPROVED) != null) {
+                    error("TrxID $cleanTrx for $method has already been credited.")
+                }
+
+                val pendingTx = transactionDao.findDepositByMethodTrxStatus(
+                    method = method,
+                    trxId = cleanTrx,
+                    status = TransactionStatus.PENDING
+                )
+
+                if (pendingTx != null && abs(pendingTx.amount - amount) < 0.01) {
+                    val user = userDao.getUserById(pendingTx.userId) ?: error("Pending player not found.")
+                    val now = System.currentTimeMillis()
+                    tokenDao.insertToken(
+                        VerifiedPaymentTokenEntity(
+                            method = method,
+                            trxId = cleanTrx,
+                            amount = amount,
+                            senderHint = senderHint.trim(),
+                            isClaimed = true,
+                            claimedByUserId = user.userId,
+                            claimedAt = now
+                        )
+                    )
+                    userDao.updateUser(user.copy(walletBalance = user.walletBalance + pendingTx.amount))
+                    transactionDao.updateTransaction(
+                        pendingTx.copy(
+                            status = TransactionStatus.APPROVED,
+                            note = "${pendingTx.note} • Auto-matched by TrxID"
+                        )
+                    )
+                    "TrxID $cleanTrx matched pending deposit & auto-credited ৳${amount.toInt()} to ${user.userId}!"
+                } else {
+                    tokenDao.insertToken(
+                        VerifiedPaymentTokenEntity(
+                            method = method,
+                            trxId = cleanTrx,
+                            amount = amount,
+                            senderHint = senderHint.trim(),
+                            isClaimed = false
+                        )
+                    )
+                    "TrxID $cleanTrx (৳${amount.toInt()}) saved! Player wallet auto-credits when they submit it."
+                }
+            }
+        }
+    }
+
+    suspend fun deletePaymentToken(token: VerifiedPaymentTokenEntity) {
+        tokenDao.deleteToken(token)
+    }
+
     suspend fun requestDeposit(
         userId: String,
         amount: Double,
         method: String,
         senderNumber: String,
         trxId: String
-    ): Result<Unit> {
+    ): Result<DepositOutcome> {
         if (amount <= 0) return Result.failure(IllegalArgumentException("Enter a valid deposit amount."))
         val cleanSender = senderNumber.trim()
-        val cleanTrx = trxId.trim().uppercase()
+        val cleanTrx = trxId.trim().uppercase().replace(" ", "")
         if (cleanSender.length < 4) return Result.failure(IllegalArgumentException("Enter a valid sender number."))
-        if (cleanTrx.length < 3) return Result.failure(IllegalArgumentException("Enter a valid Transaction ID (TrxID)."))
+        if (cleanTrx.length < 4) return Result.failure(IllegalArgumentException("Enter a valid Transaction ID (TrxID)."))
 
         return runCatching {
-            transactionDao.insertTransaction(
-                WalletTransactionEntity(
-                    userId = userId,
-                    type = TransactionType.DEPOSIT,
-                    amount = amount,
-                    method = method,
-                    accountOrSender = cleanSender,
-                    referenceCode = cleanTrx,
-                    status = TransactionStatus.PENDING,
-                    note = "Deposit request via $method"
-                )
-            )
+            db.withTransaction {
+                if (transactionDao.findDepositByMethodTrxStatus(method, cleanTrx, TransactionStatus.APPROVED) != null) {
+                    error("This TrxID ($cleanTrx) has already been credited.")
+                }
+
+                val matchedToken = tokenDao.getByMethodAndTrxId(method, cleanTrx)
+                if (matchedToken != null) {
+                    if (matchedToken.isClaimed) {
+                        error("This TrxID ($cleanTrx) was already claimed.")
+                    }
+                    if (abs(matchedToken.amount - amount) >= 0.01) {
+                        error("Amount mismatch! TrxID $cleanTrx is verified for ৳${matchedToken.amount.toInt()}, not ৳${amount.toInt()}.")
+                    }
+                    val user = userDao.getUserById(userId) ?: error("User not found.")
+                    val now = System.currentTimeMillis()
+                    tokenDao.updateToken(
+                        matchedToken.copy(
+                            isClaimed = true,
+                            claimedByUserId = userId,
+                            claimedAt = now
+                        )
+                    )
+                    userDao.updateUser(user.copy(walletBalance = user.walletBalance + amount))
+                    transactionDao.insertTransaction(
+                        WalletTransactionEntity(
+                            userId = userId,
+                            type = TransactionType.DEPOSIT,
+                            amount = amount,
+                            method = method,
+                            accountOrSender = cleanSender,
+                            referenceCode = cleanTrx,
+                            status = TransactionStatus.APPROVED,
+                            note = "Auto-verified via $method TrxID"
+                        )
+                    )
+                    DepositOutcome(autoApproved = true, amount = amount, trxId = cleanTrx)
+                } else {
+                    if (transactionDao.findDepositByMethodTrxStatus(method, cleanTrx, TransactionStatus.PENDING) != null) {
+                        error("This TrxID ($cleanTrx) is already pending verification.")
+                    }
+                    transactionDao.insertTransaction(
+                        WalletTransactionEntity(
+                            userId = userId,
+                            type = TransactionType.DEPOSIT,
+                            amount = amount,
+                            method = method,
+                            accountOrSender = cleanSender,
+                            referenceCode = cleanTrx,
+                            status = TransactionStatus.PENDING,
+                            note = "Deposit via $method (Waiting for TrxID match)"
+                        )
+                    )
+                    DepositOutcome(autoApproved = false, amount = amount, trxId = cleanTrx)
+                }
+            }
         }
     }
 
@@ -327,6 +475,16 @@ class FlcoRepository(
             if (tx.type == TransactionType.DEPOSIT) {
                 val user = userDao.getUserById(tx.userId) ?: error("Player not found.")
                 userDao.updateUser(user.copy(walletBalance = user.walletBalance + tx.amount))
+                val matchingToken = tokenDao.getByMethodAndTrxId(tx.method, tx.referenceCode)
+                if (matchingToken != null && !matchingToken.isClaimed) {
+                    tokenDao.updateToken(
+                        matchingToken.copy(
+                            isClaimed = true,
+                            claimedByUserId = user.userId,
+                            claimedAt = System.currentTimeMillis()
+                        )
+                    )
+                }
             }
             transactionDao.updateTransaction(
                 tx.copy(status = TransactionStatus.APPROVED, note = "${tx.note} • Approved")
@@ -478,6 +636,55 @@ class FlcoRepository(
     companion object {
         fun formatSequentialUserId(sequenceNumber: Long): String {
             return sequenceNumber.toString().padStart(10, '0')
+        }
+
+        fun parsePaymentSms(rawText: String, fallbackMethod: String = "bKash"): ParsedPaymentSms {
+            val text = rawText.trim()
+            val detectedMethod = when {
+                text.contains("nagad", ignoreCase = true) -> "Nagad"
+                text.contains("rocket", ignoreCase = true) -> "Rocket"
+                text.contains("binance", ignoreCase = true) -> "Binance Pay"
+                text.contains("bkash", ignoreCase = true) -> "bKash"
+                else -> fallbackMethod
+            }
+
+            val primaryTrxRegex = Regex(
+                """(?:TrxID|TxnID|TxnId|TxID|Transaction\s*ID|Trx\s*ID)[:\s#-]*([A-Za-z0-9]{5,30})""",
+                RegexOption.IGNORE_CASE
+            )
+            val fallbackRefRegex = Regex(
+                """\bRef(?:erence)?[:\s#-]*([A-Za-z0-9]{5,30})""",
+                RegexOption.IGNORE_CASE
+            )
+            val trxId = (
+                primaryTrxRegex.find(text)?.groupValues?.getOrNull(1)
+                    ?: fallbackRefRegex.find(text)?.groupValues?.getOrNull(1)
+                )?.uppercase().orEmpty()
+
+            val prefixAmountRegex = Regex(
+                """(?:Tk\.?|BDT|৳)\s*([0-9]+(?:,[0-9]{3})*(?:\.[0-9]+)?)""",
+                RegexOption.IGNORE_CASE
+            )
+            val suffixAmountRegex = Regex(
+                """\b([1-9][0-9]{0,5}(?:,[0-9]{3})*(?:\.[0-9]+)?)\s*(?:Tk\.?|BDT|taka)\b""",
+                RegexOption.IGNORE_CASE
+            )
+            val rawAmt = prefixAmountRegex.find(text)?.groupValues?.getOrNull(1)
+                ?: suffixAmountRegex.find(text)?.groupValues?.getOrNull(1).orEmpty()
+            val cleanAmt = rawAmt.replace(",", "").let { numStr ->
+                val dbl = numStr.toDoubleOrNull()
+                if (dbl != null && dbl % 1.0 == 0.0) dbl.toInt().toString() else numStr
+            }
+
+            val senderRegex = Regex("""\b(01[3-9][0-9]{8})\b""")
+            val sender = senderRegex.find(text)?.groupValues?.getOrNull(1).orEmpty()
+
+            return ParsedPaymentSms(
+                method = detectedMethod,
+                amountText = cleanAmt,
+                trxId = trxId,
+                senderHint = sender
+            )
         }
     }
 }

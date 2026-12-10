@@ -91,9 +91,30 @@ interface WalletTransactionDao {
     @Query("SELECT * FROM wallet_transactions WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): WalletTransactionEntity?
 
+    @Query("SELECT * FROM wallet_transactions WHERE type = 'DEPOSIT' AND method = :method AND referenceCode = :trxId AND status = :status LIMIT 1")
+    suspend fun findDepositByMethodTrxStatus(method: String, trxId: String, status: String): WalletTransactionEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertTransaction(tx: WalletTransactionEntity): Long
 
     @Update
     suspend fun updateTransaction(tx: WalletTransactionEntity)
+}
+
+@Dao
+interface VerifiedPaymentTokenDao {
+    @Query("SELECT * FROM verified_payment_tokens ORDER BY isClaimed ASC, createdAt DESC")
+    fun observeAllTokens(): Flow<List<VerifiedPaymentTokenEntity>>
+
+    @Query("SELECT * FROM verified_payment_tokens WHERE method = :method AND trxId = :trxId LIMIT 1")
+    suspend fun getByMethodAndTrxId(method: String, trxId: String): VerifiedPaymentTokenEntity?
+
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertToken(token: VerifiedPaymentTokenEntity): Long
+
+    @Update
+    suspend fun updateToken(token: VerifiedPaymentTokenEntity)
+
+    @Delete
+    suspend fun deleteToken(token: VerifiedPaymentTokenEntity)
 }

@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -62,7 +63,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,9 +70,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -81,6 +85,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.local.UserEntity
+import com.example.ui.theme.CrimsonAlert
+import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
 import com.example.ui.theme.CyberGoldContainer
 import com.example.ui.theme.EmberOrange
@@ -102,6 +108,8 @@ import com.example.ui.theme.TextSecondary
 fun AuthScreen(
     nextUserIdPreview: String,
     isBusy: Boolean,
+    authError: String?,
+    onClearError: () -> Unit,
     onLoginUser: (String, String) -> Unit,
     onRegisterUser: (String, String, String, String) -> Unit,
     onLoginAdmin: (String) -> Unit
@@ -200,7 +208,10 @@ fun AuthScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("auth_tab_signin"),
-                            onClick = { selectedTab = 0 }
+                            onClick = {
+                                selectedTab = 0
+                                onClearError()
+                            }
                         )
                         AuthModeTab(
                             title = "New ID",
@@ -208,7 +219,10 @@ fun AuthScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("auth_tab_register"),
-                            onClick = { selectedTab = 1 }
+                            onClick = {
+                                selectedTab = 1
+                                onClearError()
+                            }
                         )
                         AuthModeTab(
                             title = "Admin",
@@ -216,7 +230,10 @@ fun AuthScreen(
                             modifier = Modifier
                                 .weight(1f)
                                 .testTag("auth_tab_admin"),
-                            onClick = { selectedTab = 2 }
+                            onClick = {
+                                selectedTab = 2
+                                onClearError()
+                            }
                         )
                     }
                 }
@@ -225,13 +242,25 @@ fun AuthScreen(
 
                 AnimatedContent(targetState = selectedTab, label = "auth_mode_content") { tab ->
                     when (tab) {
-                        0 -> SignInCard(isBusy = isBusy, onLoginUser = onLoginUser)
+                        0 -> SignInCard(
+                            isBusy = isBusy,
+                            authError = authError,
+                            onClearError = onClearError,
+                            onLoginUser = onLoginUser
+                        )
                         1 -> RegisterCard(
                             nextUserIdPreview = nextUserIdPreview,
                             isBusy = isBusy,
+                            authError = authError,
+                            onClearError = onClearError,
                             onRegisterUser = onRegisterUser
                         )
-                        else -> AdminLoginCard(isBusy = isBusy, onLoginAdmin = onLoginAdmin)
+                        else -> AdminLoginCard(
+                            isBusy = isBusy,
+                            authError = authError,
+                            onClearError = onClearError,
+                            onLoginAdmin = onLoginAdmin
+                        )
                     }
                 }
 
@@ -249,12 +278,10 @@ private fun AuthModeTab(
     onClick: () -> Unit
 ) {
     Surface(
+        onClick = onClick,
         color = if (selected) EmberOrange else Color.Transparent,
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
+        modifier = modifier.height(48.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
@@ -267,13 +294,55 @@ private fun AuthModeTab(
 }
 
 @Composable
+private fun AuthErrorBanner(errorMessage: String?) {
+    AnimatedVisibility(visible = !errorMessage.isNullOrBlank()) {
+        Surface(
+            color = CrimsonContainer,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 12.dp)
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Warning,
+                    contentDescription = "Error",
+                    tint = CrimsonAlert,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = errorMessage.orEmpty(),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
 private fun SignInCard(
     isBusy: Boolean,
+    authError: String?,
+    onClearError: () -> Unit,
     onLoginUser: (String, String) -> Unit
 ) {
     var userId by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun submit() {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onLoginUser(userId, password)
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -288,7 +357,7 @@ private fun SignInCard(
                 color = TextPrimary
             )
             Text(
-                text = "Enter your fixed 10-digit User ID and 10-character password. Login stays saved automatically.",
+                text = "Enter your fixed 10-digit User ID and 10-character password. New players: switch to New ID tab first.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary
             )
@@ -297,13 +366,24 @@ private fun SignInCard(
             OutlinedTextField(
                 value = userId,
                 onValueChange = { input ->
-                    if (input.length <= 10 && input.all { it.isDigit() }) {
-                        userId = input
-                    }
+                    userId = sanitizeDigitsInput(input, 10)
+                    onClearError()
                 },
                 label = { Text("10-Digit User ID (e.g. 0000000001)") },
                 leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = CyberGold) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                trailingIcon = {
+                    PasteIconButton(
+                        onPaste = { pasted ->
+                            userId = sanitizeDigitsInput(pasted, 10)
+                            onClearError()
+                        },
+                        contentDescription = "Paste User ID"
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next
+                ),
                 singleLine = true,
                 colors = flcoFieldColors(),
                 modifier = Modifier
@@ -315,19 +395,36 @@ private fun SignInCard(
 
             OutlinedTextField(
                 value = password,
-                onValueChange = { if (it.length <= 10) password = it },
+                onValueChange = {
+                    password = sanitizePasswordInput(password, it)
+                    onClearError()
+                },
                 label = { Text("Password (${password.length}/10)") },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
-                    IconButton(onClick = { showPass = !showPass }) {
-                        Icon(
-                            imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Toggle password visibility",
-                            tint = TextSecondary
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PasteIconButton(
+                            onPaste = { pasted ->
+                                password = sanitizePasswordInput(password, pasted)
+                                onClearError()
+                            },
+                            contentDescription = "Paste Password"
                         )
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle password visibility",
+                                tint = TextSecondary
+                            )
+                        }
                     }
                 },
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 singleLine = true,
                 colors = flcoFieldColors(),
                 modifier = Modifier
@@ -335,10 +432,12 @@ private fun SignInCard(
                     .testTag("signin_password_input")
             )
 
+            AuthErrorBanner(authError)
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = { onLoginUser(userId, password) },
+                onClick = { submit() },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
                 shape = RoundedCornerShape(14.dp),
@@ -361,6 +460,8 @@ private fun SignInCard(
 private fun RegisterCard(
     nextUserIdPreview: String,
     isBusy: Boolean,
+    authError: String?,
+    onClearError: () -> Unit,
     onRegisterUser: (String, String, String, String) -> Unit
 ) {
     var playerName by rememberSaveable { mutableStateOf("") }
@@ -368,6 +469,14 @@ private fun RegisterCard(
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun submit() {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onRegisterUser(playerName, ffUid, password, confirmPassword)
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -423,9 +532,22 @@ private fun RegisterCard(
 
             OutlinedTextField(
                 value = playerName,
-                onValueChange = { playerName = it },
+                onValueChange = {
+                    playerName = it.replace("\r", "").replace("\n", "")
+                    onClearError()
+                },
                 label = { Text("In-Game Name (IGN)") },
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null, tint = EmberOrange) },
+                trailingIcon = {
+                    PasteIconButton(
+                        onPaste = { pasted ->
+                            playerName = pasted.replace("\r", "").replace("\n", "").trim()
+                            onClearError()
+                        },
+                        contentDescription = "Paste IGN"
+                    )
+                },
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
                 singleLine = true,
                 colors = flcoFieldColors(),
                 modifier = Modifier
@@ -437,10 +559,25 @@ private fun RegisterCard(
 
             OutlinedTextField(
                 value = ffUid,
-                onValueChange = { if (it.all { ch -> ch.isDigit() }) ffUid = it },
+                onValueChange = {
+                    ffUid = sanitizeDigitsInput(it, 15)
+                    onClearError()
+                },
                 label = { Text("Free Fire UID (Optional)") },
                 leadingIcon = { Icon(Icons.Default.SportsEsports, contentDescription = null, tint = TextSecondary) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                trailingIcon = {
+                    PasteIconButton(
+                        onPaste = { pasted ->
+                            ffUid = sanitizeDigitsInput(pasted, 15)
+                            onClearError()
+                        },
+                        contentDescription = "Paste Free Fire UID"
+                    )
+                },
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Number,
+                    imeAction = ImeAction.Next
+                ),
                 singleLine = true,
                 colors = flcoFieldColors(),
                 modifier = Modifier
@@ -452,22 +589,38 @@ private fun RegisterCard(
 
             OutlinedTextField(
                 value = password,
-                onValueChange = { if (it.length <= 10) password = it },
-                label = { Text("Choose 10-Char Password (${password.length}/10)") },
+                onValueChange = {
+                    password = sanitizePasswordInput(password, it)
+                    onClearError()
+                },
+                label = { Text("Password (${password.length}/10)") },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
-                    IconButton(onClick = { showPass = !showPass }) {
-                        Icon(
-                            imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Toggle password",
-                            tint = TextSecondary
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PasteIconButton(
+                            onPaste = { pasted ->
+                                password = sanitizePasswordInput(password, pasted)
+                                onClearError()
+                            },
+                            contentDescription = "Paste Password"
                         )
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle password",
+                                tint = TextSecondary
+                            )
+                        }
                     }
                 },
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Next
+                ),
                 supportingText = {
                     Text(
-                        text = if (password.length == 10) "10/10 characters ready" else "Must be exactly 10 digits or characters",
+                        text = if (password.length == 10) "10/10 ready" else "Enter exactly 10 digits or characters",
                         color = if (password.length == 10) NeonEmerald else TextMuted
                     )
                 },
@@ -482,10 +635,44 @@ private fun RegisterCard(
 
             OutlinedTextField(
                 value = confirmPassword,
-                onValueChange = { if (it.length <= 10) confirmPassword = it },
-                label = { Text("Confirm 10-Char Password") },
+                onValueChange = {
+                    confirmPassword = sanitizePasswordInput(confirmPassword, it)
+                    onClearError()
+                },
+                label = { Text("Confirm Password (${confirmPassword.length}/10)") },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = TextSecondary) },
+                trailingIcon = {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PasteIconButton(
+                            onPaste = { pasted ->
+                                confirmPassword = sanitizePasswordInput(confirmPassword, pasted)
+                                onClearError()
+                            },
+                            contentDescription = "Paste Confirm Password"
+                        )
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle password",
+                                tint = TextSecondary
+                            )
+                        }
+                    }
+                },
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
+                supportingText = if (confirmPassword.isNotEmpty() && confirmPassword == password) {
+                    {
+                        Text(
+                            text = "Passwords match",
+                            color = NeonEmerald
+                        )
+                    }
+                } else null,
                 singleLine = true,
                 colors = flcoFieldColors(),
                 modifier = Modifier
@@ -493,10 +680,12 @@ private fun RegisterCard(
                     .testTag("register_confirm_password_input")
             )
 
+            AuthErrorBanner(authError)
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = { onRegisterUser(playerName, ffUid, password, confirmPassword) },
+                onClick = { submit() },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
                 shape = RoundedCornerShape(14.dp),
@@ -518,10 +707,20 @@ private fun RegisterCard(
 @Composable
 private fun AdminLoginCard(
     isBusy: Boolean,
+    authError: String?,
+    onClearError: () -> Unit,
     onLoginAdmin: (String) -> Unit
 ) {
     var password by rememberSaveable { mutableStateOf("") }
     var showPass by remember { mutableStateOf(false) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+
+    fun submit() {
+        keyboard?.hide()
+        focusManager.clearFocus()
+        onLoginAdmin(password)
+    }
 
     Card(
         colors = CardDefaults.cardColors(containerColor = SlateSurface),
@@ -559,21 +758,38 @@ private fun AdminLoginCard(
 
             OutlinedTextField(
                 value = password,
-                onValueChange = { password = it },
-                label = { Text("Admin Password") },
+                onValueChange = {
+                    password = sanitizePasswordInput(password, it)
+                    onClearError()
+                },
+                label = { Text("Admin Password (${password.length}/10)") },
                 leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
-                    IconButton(onClick = { showPass = !showPass }) {
-                        Icon(
-                            imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                            contentDescription = "Toggle password",
-                            tint = TextSecondary
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        PasteIconButton(
+                            onPaste = { pasted ->
+                                password = sanitizePasswordInput(password, pasted)
+                                onClearError()
+                            },
+                            contentDescription = "Paste Admin Password"
                         )
+                        IconButton(onClick = { showPass = !showPass }) {
+                            Icon(
+                                imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                contentDescription = "Toggle password",
+                                tint = TextSecondary
+                            )
+                        }
                     }
                 },
                 visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                    imeAction = ImeAction.Done
+                ),
+                keyboardActions = KeyboardActions(onDone = { submit() }),
                 supportingText = {
-                    Text("Default password: sam1234", color = TextMuted)
+                    Text("Default 10-digit password: 1122334455", color = TextMuted)
                 },
                 singleLine = true,
                 colors = flcoFieldColors(),
@@ -582,10 +798,12 @@ private fun AdminLoginCard(
                     .testTag("admin_password_input")
             )
 
+            AuthErrorBanner(authError)
+
             Spacer(modifier = Modifier.height(20.dp))
 
             Button(
-                onClick = { onLoginAdmin(password) },
+                onClick = { submit() },
                 enabled = !isBusy,
                 colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
                 shape = RoundedCornerShape(14.dp),
