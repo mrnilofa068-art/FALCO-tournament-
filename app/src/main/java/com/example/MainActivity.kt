@@ -177,7 +177,9 @@ fun FlcoTournamentApp(viewModel: FlcoViewModel = viewModel()) {
                     userRegistrations = userRegistrations,
                     userTransactions = userTransactions,
                     paymentNumbers = paymentNumbers,
-                    onJoinTournament = { tId, ign, uid -> viewModel.joinTournament(user.userId, tId, ign, uid) },
+                    onJoinTournament = { tId, ign, uid, teamSize, teammates ->
+                        viewModel.joinTournament(user.userId, tId, ign, uid, teamSize, teammates)
+                    },
                     onRequestDeposit = { amt, method, sender, trx ->
                         viewModel.requestDeposit(user.userId, amt, method, sender, trx)
                     },
@@ -231,7 +233,7 @@ private fun UserMainShell(
     userRegistrations: List<RegistrationEntity>,
     userTransactions: List<WalletTransactionEntity>,
     paymentNumbers: PaymentNumbers,
-    onJoinTournament: (Long, String, String) -> Unit,
+    onJoinTournament: (Long, String, String, Int, List<String>) -> Unit,
     onRequestDeposit: (String, String, String, String) -> Unit,
     onRequestWithdraw: (String, String, String) -> Unit,
     onUpdateProfile: (String, String) -> Unit,

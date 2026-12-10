@@ -1315,16 +1315,25 @@ private fun TournamentPlayersDialog(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Slot #${reg.slotNumber} • ${reg.inGameName}",
+                                        text = "Slot #${reg.slotNumber} • ${reg.inGameName}" +
+                                            if (reg.teamSize > 1) " (${reg.teamSize}P)" else "",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = TextPrimary
                                     )
                                     Text(
-                                        text = "ID: ${reg.userId} | FF: ${reg.ffUid}",
+                                        text = "ID: ${reg.userId} | Leader FF: ${reg.ffUid}",
                                         fontFamily = JetBrainsMonoFontFamily,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = CyberGold
                                     )
+                                    if (reg.teammateUids.isNotBlank()) {
+                                        Text(
+                                            text = "Teammates: ${reg.teammateUids}",
+                                            fontFamily = JetBrainsMonoFontFamily,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = CyanTactical
+                                        )
+                                    }
                                     Text(
                                         text = "Kills: ${reg.killsAwarded} • Won: ৳${reg.prizeWon.toInt()}",
                                         style = MaterialTheme.typography.labelMedium,

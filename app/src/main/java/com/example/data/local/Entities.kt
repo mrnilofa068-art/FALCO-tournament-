@@ -43,6 +43,8 @@ data class RegistrationEntity(
     val userId: String,
     val inGameName: String,
     val ffUid: String,
+    val teamSize: Int = 1,
+    val teammateUids: String = "",
     val slotNumber: Int,
     val killsAwarded: Int = 0,
     val prizeWon: Double = 0.0,

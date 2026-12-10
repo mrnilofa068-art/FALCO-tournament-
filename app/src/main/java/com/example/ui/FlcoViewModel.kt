@@ -229,13 +229,28 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun joinTournament(userId: String, tournamentId: Long, inGameName: String, ffUid: String) {
+    fun joinTournament(
+        userId: String,
+        tournamentId: Long,
+        inGameName: String,
+        ffUid: String,
+        teamSize: Int = 1,
+        teammateUids: List<String> = emptyList()
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.joinTournament(userId, tournamentId, inGameName, ffUid)
+            val res = repository.joinTournament(
+                userId = userId,
+                tournamentId = tournamentId,
+                inGameName = inGameName,
+                ffUid = ffUid,
+                teamSize = teamSize,
+                teammateUids = teammateUids
+            )
             _isBusy.value = false
             res.onSuccess { reg ->
-                emitSuccess("Joined match! Your Slot #${reg.slotNumber}")
+                val teamText = if (reg.teamSize > 1) " (${reg.teamSize} Players)" else ""
+                emitSuccess("Joined match! Your Slot #${reg.slotNumber}$teamText")
             }.onFailure { err ->
                 emitError(err.message ?: "Could not join tournament.")
             }

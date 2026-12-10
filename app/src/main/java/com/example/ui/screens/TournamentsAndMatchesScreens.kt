@@ -25,6 +25,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ContentCopy
@@ -52,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -65,12 +68,14 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.TournamentStatus
 import com.example.data.local.UserEntity
+import com.example.data.repository.FlcoRepository
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
@@ -97,7 +102,7 @@ fun TournamentsLobbyScreen(
     tournaments: List<TournamentEntity>,
     allRegistrations: List<RegistrationEntity>,
     userRegistrations: List<RegistrationEntity>,
-    onJoinTournament: (Long, String, String) -> Unit,
+    onJoinTournament: (Long, String, String, Int, List<String>) -> Unit,
     onNavigateToWallet: () -> Unit
 ) {
     var selectedMode by remember { mutableStateOf("All") }
@@ -274,8 +279,8 @@ fun TournamentsLobbyScreen(
             tournament = tournament,
             user = user,
             onDismiss = { joinTarget = null },
-            onConfirmJoin = { ign, ffUid ->
-                onJoinTournament(tournament.id, ign, ffUid)
+            onConfirmJoin = { ign, ffUid, teamSize, teammateUids ->
+                onJoinTournament(tournament.id, ign, ffUid, teamSize, teammateUids)
                 joinTarget = null
             },
             onGoToWallet = {
@@ -557,12 +562,26 @@ private fun JoinTournamentDialog(
     tournament: TournamentEntity,
     user: UserEntity,
     onDismiss: () -> Unit,
-    onConfirmJoin: (String, String) -> Unit,
+    onConfirmJoin: (String, String, Int, List<String>) -> Unit,
     onGoToWallet: () -> Unit
 ) {
     var ign by remember { mutableStateOf(user.playerName) }
     var ffUid by remember { mutableStateOf(user.ffUid) }
-    val hasEnoughBalance = user.walletBalance >= tournament.entryFee
+    var teamSize by remember(tournament.id) {
+        mutableIntStateOf(FlcoRepository.defaultTeamSizeForMode(tournament.mode))
+    }
+    var uid2 by remember { mutableStateOf("") }
+    var uid3 by remember { mutableStateOf("") }
+    var uid4 by remember { mutableStateOf("") }
+    var dialogError by remember { mutableStateOf<String?>(null) }
+
+    val totalFee = FlcoRepository.calculateEntryFee(tournament.mode, tournament.entryFee, teamSize)
+    val hasEnoughBalance = user.walletBalance >= totalFee
+    val selectedTeammates = when (teamSize) {
+        2 -> listOf(uid2)
+        4 -> listOf(uid2, uid3, uid4)
+        else -> emptyList()
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -571,47 +590,147 @@ private fun JoinTournamentDialog(
         textContentColor = TextSecondary,
         title = { Text("Join ${tournament.title}", style = MaterialTheme.typography.headlineMedium) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 Text(
-                    text = "Entry Fee: ৳${tournament.entryFee.toInt()} • Wallet Balance: ৳${user.walletBalance.toInt()}",
+                    text = if (tournament.mode.contains("Solo", ignoreCase = true) && teamSize > 1) {
+                        "Entry: $teamSize × ৳${tournament.entryFee.toInt()} = ৳${totalFee.toInt()} • Wallet: ৳${user.walletBalance.toInt()}"
+                    } else {
+                        "Entry Fee: ৳${totalFee.toInt()} • Wallet Balance: ৳${user.walletBalance.toInt()}"
+                    },
                     color = if (hasEnoughBalance) NeonEmerald else CrimsonAlert,
                     style = MaterialTheme.typography.labelLarge
                 )
+
+                Text("Select Slots / Team Size", style = MaterialTheme.typography.labelMedium, color = CyberGold)
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(1 to "Solo (1)", 2 to "Duo (2)", 4 to "Squad (4)").forEach { (size, label) ->
+                        FilterChip(
+                            selected = teamSize == size,
+                            onClick = {
+                                teamSize = size
+                                dialogError = null
+                            },
+                            label = { Text(label) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = EmberOrange,
+                                selectedLabelColor = TextPrimary
+                            )
+                        )
+                    }
+                }
+
                 if (!hasEnoughBalance) {
                     Text(
-                        text = "Your wallet balance is too low. Add money in the Wallet tab to enter this tournament.",
+                        text = "Your wallet balance is too low (need ৳${totalFee.toInt()}). Add money in the Wallet tab to enter.",
                         color = TextSecondary
                     )
                 } else {
                     Text(text = tournament.rulesSummary, style = MaterialTheme.typography.bodyMedium)
                     OutlinedTextField(
                         value = ign,
-                        onValueChange = { ign = it },
-                        label = { Text("Free Fire In-Game Name") },
-                        trailingIcon = { PasteIconButton(onPaste = { ign = it.replace("\n", "").trim() }) },
+                        onValueChange = {
+                            ign = it
+                            dialogError = null
+                        },
+                        label = { Text("Your In-Game Name (Leader)") },
+                        trailingIcon = { PasteIconButton(onPaste = { ign = it.replace("\n", "").trim(); dialogError = null }) },
                         singleLine = true,
                         colors = flcoFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("join_ign_input")
                     )
                     OutlinedTextField(
                         value = ffUid,
-                        onValueChange = { ffUid = sanitizeDigitsInput(it, 15) },
-                        label = { Text("Free Fire UID") },
-                        trailingIcon = { PasteIconButton(onPaste = { ffUid = sanitizeDigitsInput(it, 15) }) },
+                        onValueChange = {
+                            ffUid = sanitizeDigitsInput(it, 15)
+                            dialogError = null
+                        },
+                        label = { Text("Player 1 FF UID (You)") },
+                        trailingIcon = { PasteIconButton(onPaste = { ffUid = sanitizeDigitsInput(it, 15); dialogError = null }) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
                         colors = flcoFieldColors(),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().testTag("join_uid1_input")
                     )
+
+                    if (teamSize >= 2) {
+                        OutlinedTextField(
+                            value = uid2,
+                            onValueChange = {
+                                uid2 = sanitizeDigitsInput(it, 15)
+                                dialogError = null
+                            },
+                            label = { Text("Teammate 2 FF UID") },
+                            trailingIcon = { PasteIconButton(onPaste = { uid2 = sanitizeDigitsInput(it, 15); dialogError = null }) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            colors = flcoFieldColors(),
+                            modifier = Modifier.fillMaxWidth().testTag("join_uid2_input")
+                        )
+                    }
+
+                    if (teamSize == 4) {
+                        OutlinedTextField(
+                            value = uid3,
+                            onValueChange = {
+                                uid3 = sanitizeDigitsInput(it, 15)
+                                dialogError = null
+                            },
+                            label = { Text("Teammate 3 FF UID") },
+                            trailingIcon = { PasteIconButton(onPaste = { uid3 = sanitizeDigitsInput(it, 15); dialogError = null }) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            colors = flcoFieldColors(),
+                            modifier = Modifier.fillMaxWidth().testTag("join_uid3_input")
+                        )
+                        OutlinedTextField(
+                            value = uid4,
+                            onValueChange = {
+                                uid4 = sanitizeDigitsInput(it, 15)
+                                dialogError = null
+                            },
+                            label = { Text("Teammate 4 FF UID") },
+                            trailingIcon = { PasteIconButton(onPaste = { uid4 = sanitizeDigitsInput(it, 15); dialogError = null }) },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            colors = flcoFieldColors(),
+                            modifier = Modifier.fillMaxWidth().testTag("join_uid4_input")
+                        )
+                    }
+
+                    dialogError?.let { err ->
+                        Text(err, style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+                    }
                 }
             }
         },
         confirmButton = {
             if (hasEnoughBalance) {
                 Button(
-                    onClick = { onConfirmJoin(ign, ffUid) },
-                    colors = ButtonDefaults.buttonColors(containerColor = EmberOrange)
+                    onClick = {
+                        val cleanIgn = ign.trim()
+                        val cleanUid1 = ffUid.trim()
+                        val cleanTeammates = selectedTeammates.map { it.trim() }
+                        val allUids = listOf(cleanUid1) + cleanTeammates
+                        when {
+                            cleanIgn.isEmpty() -> dialogError = "Enter your In-Game Name."
+                            cleanUid1.isEmpty() -> dialogError = "Enter Player 1 Free Fire UID."
+                            cleanTeammates.any { it.isEmpty() } -> dialogError = "Enter all $teamSize player UIDs for your team."
+                            allUids.distinct().size != allUids.size -> dialogError = "Each teammate must have a unique UID."
+                            else -> onConfirmJoin(cleanIgn, cleanUid1, teamSize, cleanTeammates)
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
+                    modifier = Modifier.testTag("join_confirm_button")
                 ) {
-                    Text("Pay ৳${tournament.entryFee.toInt()} & Join")
+                    Text(
+                        if (totalFee <= 0) "Join ($teamSize)" else "Pay ৳${totalFee.toInt()} & Join ($teamSize)"
+                    )
                 }
             } else {
                 Button(
@@ -644,10 +763,28 @@ fun RoomCredentialsDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "${tournament.title} • Slot #${registration.slotNumber}",
+                    text = "${tournament.title} • Slot #${registration.slotNumber}" +
+                        if (registration.teamSize > 1) " (${registration.teamSize} Players)" else "",
                     style = MaterialTheme.typography.titleMedium,
                     color = CyberGold
                 )
+                if (registration.teammateUids.isNotBlank()) {
+                    Surface(
+                        color = SlateSurfaceElevated,
+                        shape = RoundedCornerShape(10.dp),
+                        border = BorderStroke(1.dp, SlateOutline)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth().padding(10.dp)) {
+                            Text("REGISTERED UIDs", style = MaterialTheme.typography.labelSmall, color = CyanTactical)
+                            Text(
+                                text = "Leader: ${registration.ffUid}\nTeammates: ${registration.teammateUids}",
+                                fontFamily = JetBrainsMonoFontFamily,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = TextPrimary
+                            )
+                        }
+                    }
+                }
                 if (hasRoom) {
                     Surface(
                         color = SlateSurfaceElevated,
@@ -782,9 +919,23 @@ fun MyMatchesScreen(
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                MetricBox("SLOT", "#${reg.slotNumber}", CyberGold, Modifier.weight(1f))
+                                MetricBox(
+                                    label = if (reg.teamSize > 1) "SLOT (${reg.teamSize}P)" else "SLOT",
+                                    value = "#${reg.slotNumber}",
+                                    accent = CyberGold,
+                                    modifier = Modifier.weight(1f)
+                                )
                                 MetricBox("KILLS", "${reg.killsAwarded}", CyanTactical, Modifier.weight(1f))
                                 MetricBox("WON", "৳${reg.prizeWon.toInt()}", NeonEmerald, Modifier.weight(1f))
+                            }
+                            if (reg.teammateUids.isNotBlank()) {
+                                Spacer(modifier = Modifier.height(8.dp))
+                                Text(
+                                    text = "Squad UIDs: ${reg.ffUid}, ${reg.teammateUids}",
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyanTactical
+                                )
                             }
                             Spacer(modifier = Modifier.height(12.dp))
                             OutlinedButton(

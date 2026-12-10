@@ -56,4 +56,17 @@ class ExampleUnitTest {
         assertEquals("0000000001", sanitizeDigitsInput("ID: 0000-0000-01 ", 10))
         assertEquals("01712345678", sanitizePhonePaste("+8801712-345 678\n"))
     }
+
+    @Test
+    fun `team size defaults and entry fee calculation match solo duo and squad modes`() {
+        assertEquals(4, FlcoRepository.defaultTeamSizeForMode("BR Squad"))
+        assertEquals(4, FlcoRepository.defaultTeamSizeForMode("CS 4v4"))
+        assertEquals(2, FlcoRepository.defaultTeamSizeForMode("BR Duo"))
+        assertEquals(1, FlcoRepository.defaultTeamSizeForMode("BR Solo"))
+
+        assertEquals(40.0, FlcoRepository.calculateEntryFee("BR Squad", 40.0, 4), 0.001)
+        assertEquals(50.0, FlcoRepository.calculateEntryFee("CS 4v4", 50.0, 4), 0.001)
+        assertEquals(120.0, FlcoRepository.calculateEntryFee("BR Solo", 30.0, 4), 0.001)
+        assertEquals(30.0, FlcoRepository.calculateEntryFee("BR Solo", 30.0, 1), 0.001)
+    }
 }

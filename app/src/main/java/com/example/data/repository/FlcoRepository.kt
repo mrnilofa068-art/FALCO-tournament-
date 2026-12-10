@@ -230,12 +230,27 @@ class FlcoRepository(
         userId: String,
         tournamentId: Long,
         inGameName: String,
-        ffUid: String
+        ffUid: String,
+        teamSize: Int = 1,
+        teammateUids: List<String> = emptyList()
     ): Result<RegistrationEntity> {
         val cleanIgn = inGameName.trim()
         val cleanUid = ffUid.trim()
+        val normalizedTeamSize = if (teamSize in listOf(1, 2, 4)) teamSize else 1
+        val requiredTeammates = (normalizedTeamSize - 1).coerceAtLeast(0)
+        val cleanTeammates = teammateUids.take(requiredTeammates).map { it.trim() }
+
         if (cleanIgn.isEmpty()) return Result.failure(IllegalArgumentException("Enter a valid In-Game Name."))
-        if (cleanUid.isEmpty()) return Result.failure(IllegalArgumentException("Enter a valid Free Fire UID."))
+        if (cleanUid.isEmpty()) return Result.failure(IllegalArgumentException("Enter Player 1 Free Fire UID."))
+        if (cleanTeammates.size < requiredTeammates || cleanTeammates.any { it.isEmpty() }) {
+            return Result.failure(
+                IllegalArgumentException("Enter all $normalizedTeamSize Free Fire UIDs for your squad/team.")
+            )
+        }
+        val allUids = listOf(cleanUid) + cleanTeammates
+        if (allUids.distinct().size != allUids.size) {
+            return Result.failure(IllegalArgumentException("Each player in the team must have a different Free Fire UID."))
+        }
 
         return runCatching {
             db.withTransaction {
@@ -251,14 +266,15 @@ class FlcoRepository(
                 if (currentCount >= tournament.maxSlots) {
                     error("All ${tournament.maxSlots} slots are full.")
                 }
-                if (user.walletBalance < tournament.entryFee) {
-                    error("Insufficient wallet balance. Need ৳${tournament.entryFee.toInt()}.")
+                val totalFee = calculateEntryFee(tournament.mode, tournament.entryFee, normalizedTeamSize)
+                if (user.walletBalance < totalFee) {
+                    error("Insufficient wallet balance. Need ৳${totalFee.toInt()}.")
                 }
 
                 val slotNumber = currentCount + 1
                 userDao.updateUser(
                     user.copy(
-                        walletBalance = user.walletBalance - tournament.entryFee,
+                        walletBalance = user.walletBalance - totalFee,
                         matchesPlayed = user.matchesPlayed + 1
                     )
                 )
@@ -267,20 +283,23 @@ class FlcoRepository(
                     userId = userId,
                     inGameName = cleanIgn,
                     ffUid = cleanUid,
+                    teamSize = normalizedTeamSize,
+                    teammateUids = cleanTeammates.joinToString(", "),
                     slotNumber = slotNumber
                 )
                 val regId = registrationDao.insertRegistration(reg)
-                if (tournament.entryFee > 0) {
+                if (totalFee > 0) {
+                    val label = if (normalizedTeamSize > 1) "$normalizedTeamSize Players" else "Solo"
                     transactionDao.insertTransaction(
                         WalletTransactionEntity(
                             userId = userId,
                             type = TransactionType.ENTRY_FEE,
-                            amount = tournament.entryFee,
+                            amount = totalFee,
                             method = "Arena Wallet",
                             accountOrSender = tournament.title,
                             referenceCode = "MATCH-$tournamentId",
                             status = TransactionStatus.COMPLETED,
-                            note = "Entry fee for ${tournament.title}"
+                            note = "Entry fee for ${tournament.title} ($label)"
                         )
                     )
                 }
@@ -636,6 +655,21 @@ class FlcoRepository(
     companion object {
         fun formatSequentialUserId(sequenceNumber: Long): String {
             return sequenceNumber.toString().padStart(10, '0')
+        }
+
+        fun defaultTeamSizeForMode(mode: String): Int = when {
+            mode.contains("Squad", ignoreCase = true) || mode.contains("4v4", ignoreCase = true) -> 4
+            mode.contains("Duo", ignoreCase = true) -> 2
+            else -> 1
+        }
+
+        fun calculateEntryFee(mode: String, baseFee: Double, teamSize: Int): Double {
+            val safeBase = baseFee.coerceAtLeast(0.0)
+            return if (mode.contains("Solo", ignoreCase = true) && teamSize > 1) {
+                safeBase * teamSize
+            } else {
+                safeBase
+            }
         }
 
         fun parsePaymentSms(rawText: String, fallbackMethod: String = "bKash"): ParsedPaymentSms {

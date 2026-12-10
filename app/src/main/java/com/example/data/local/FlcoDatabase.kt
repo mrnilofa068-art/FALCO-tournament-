@@ -13,7 +13,7 @@ import androidx.room.RoomDatabase
         WalletTransactionEntity::class,
         VerifiedPaymentTokenEntity::class
     ],
-    version = 4,
+    version = 5,
     exportSchema = false
 )
 abstract class FlcoDatabase : RoomDatabase() {
