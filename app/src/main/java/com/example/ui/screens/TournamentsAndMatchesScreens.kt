@@ -100,9 +100,8 @@ import com.example.ui.theme.TextSecondary
 fun TournamentsLobbyScreen(
     user: UserEntity,
     tournaments: List<TournamentEntity>,
-    allRegistrations: List<RegistrationEntity>,
     userRegistrations: List<RegistrationEntity>,
-    onJoinTournament: (Long, String, String, Int, List<String>) -> Unit,
+    onJoinTournament: (String, String, String, Int, List<String>) -> Unit,
     onNavigateToWallet: () -> Unit
 ) {
     var selectedMode by remember { mutableStateOf("All") }
@@ -257,7 +256,7 @@ fun TournamentsLobbyScreen(
             }
         } else {
             items(filteredTournaments, key = { it.id }) { tournament ->
-                val joinedCount = allRegistrations.count { it.tournamentId == tournament.id }
+                val joinedCount = tournament.joinedCount
                 val userReg = userRegistrations.firstOrNull { it.tournamentId == tournament.id }
                 TournamentCard(
                     tournament = tournament,

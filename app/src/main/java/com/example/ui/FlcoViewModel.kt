@@ -1,20 +1,22 @@
 package com.example.ui
 
-import android.app.Application
 import android.content.Context
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.example.data.local.FlcoDatabase
+import com.example.data.local.AdminConfig
+import com.example.data.local.PaymentNumbers
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
 import com.example.data.local.UserEntity
 import com.example.data.local.VerifiedPaymentTokenEntity
 import com.example.data.local.WalletTransactionEntity
-import com.example.data.preferences.PaymentNumbers
-import com.example.data.preferences.SessionPreferences
-import com.example.data.preferences.SessionState
 import com.example.data.repository.FlcoRepository
 import com.example.util.CredentialsImageExporter
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseUser
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -22,6 +24,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
@@ -33,105 +36,217 @@ sealed class UiNotice {
 }
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class FlcoViewModel(application: Application) : AndroidViewModel(application) {
-    private val db = FlcoDatabase.getInstance(application)
-    private val prefs = SessionPreferences(application)
-    private val repository = FlcoRepository(db, prefs)
+class FlcoViewModel(
+    private val repository: FlcoRepository,
+    val currentUserId: String
+) : ViewModel() {
 
-    val sessionState: StateFlow<SessionState> = repository.sessionFlow
-        .stateIn(viewModelScope, SharingStarted.Eagerly, SessionState())
+    private val _isAdminUnlocked = MutableStateFlow(false)
+    val isAdminUnlocked: StateFlow<Boolean> = _isAdminUnlocked.asStateFlow()
 
-    val nextUserIdPreview: StateFlow<String> = repository.nextUserIdPreviewFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "0000000001")
+    private val _isCurrentUserAdmin = MutableStateFlow(false)
+    val isCurrentUserAdmin: StateFlow<Boolean> = _isCurrentUserAdmin.asStateFlow()
 
-    val currentUser: StateFlow<UserEntity?> = sessionState
-        .flatMapLatest { state ->
-            val id = state.loggedInUserId
-            if (id != null) repository.observeUser(id) else flowOf(null)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+    private val _isProfileInitializing = MutableStateFlow(true)
+    val isProfileInitializing: StateFlow<Boolean> = _isProfileInitializing.asStateFlow()
 
-    val pendingRecoveryUser: StateFlow<UserEntity?> = sessionState
-        .flatMapLatest { state ->
-            val id = state.pendingRecoveryUserId
-            if (id != null) repository.observeUser(id) else flowOf(null)
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    val tournaments: StateFlow<List<TournamentEntity>> = repository.allTournamentsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allRegistrations: StateFlow<List<RegistrationEntity>> = repository.allRegistrationsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val userRegistrations: StateFlow<List<RegistrationEntity>> = sessionState
-        .flatMapLatest { state ->
-            val id = state.loggedInUserId
-            if (id != null) repository.observeUserRegistrations(id) else flowOf(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val userTransactions: StateFlow<List<WalletTransactionEntity>> = sessionState
-        .flatMapLatest { state ->
-            val id = state.loggedInUserId
-            if (id != null) repository.observeUserTransactions(id) else flowOf(emptyList())
-        }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allUsers: StateFlow<List<UserEntity>> = repository.allUsersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allTransactions: StateFlow<List<WalletTransactionEntity>> = repository.allTransactionsFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val paymentNumbers: StateFlow<PaymentNumbers> = repository.paymentNumbersFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PaymentNumbers())
-
-    val allPaymentTokens: StateFlow<List<VerifiedPaymentTokenEntity>> = repository.allPaymentTokensFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val _profileError = MutableStateFlow<String?>(null)
+    val profileError: StateFlow<String?> = _profileError.asStateFlow()
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private val _savedCardPath = MutableStateFlow<String?>(null)
-    val savedCardPath: StateFlow<String?> = _savedCardPath.asStateFlow()
-
-    private val _authError = MutableStateFlow<String?>(null)
-    val authError: StateFlow<String?> = _authError.asStateFlow()
+    private val _adminAuthError = MutableStateFlow<String?>(null)
+    val adminAuthError: StateFlow<String?> = _adminAuthError.asStateFlow()
 
     private val _notices = MutableSharedFlow<UiNotice>(extraBufferCapacity = 8)
     val notices = _notices.asSharedFlow()
 
-    init {
+    private fun unwrapFirestoreError(error: Throwable): Exception? {
+        val firestoreError = generateSequence(error) { it.cause }
+            .filterIsInstance<FirebaseFirestoreException>()
+            .firstOrNull()
+        if (firestoreError == null && error is CancellationException) throw error
+        return firestoreError ?: (error as? Exception)
+    }
+
+    val currentUser: StateFlow<UserEntity?> = repository.observePlayer(currentUserId)
+        .catch { err ->
+            val fse = unwrapFirestoreError(err)
+            if (fse != null) _profileError.value = fse.localizedMessage ?: "Failed to load player profile."
+            emit(null)
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val tournaments: StateFlow<List<TournamentEntity>> = repository.observeTournaments()
+        .catch { err ->
+            val fse = unwrapFirestoreError(err)
+            if (fse != null) emitError(fse.localizedMessage ?: "Failed to sync tournaments.")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val userRegistrations: StateFlow<List<RegistrationEntity>> = repository.observeUserRegistrations(currentUserId)
+        .catch { err ->
+            unwrapFirestoreError(err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val userTransactions: StateFlow<List<WalletTransactionEntity>> = repository.observeUserTransactions(currentUserId)
+        .catch { err ->
+            unwrapFirestoreError(err)
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val paymentNumbers: StateFlow<PaymentNumbers> = repository.observePaymentNumbers()
+        .catch { err ->
+            unwrapFirestoreError(err)
+            emit(PaymentNumbers())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), PaymentNumbers())
+
+    // Admin-only real-time listeners: strictly gated by isAdminUnlocked so regular players never hit PERMISSION_DENIED
+    val allUsers: StateFlow<List<UserEntity>> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observeAllUsersForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(emptyList())
+                }
+            } else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allRegistrations: StateFlow<List<RegistrationEntity>> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observeAllRegistrationsForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(emptyList())
+                }
+            } else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allTransactions: StateFlow<List<WalletTransactionEntity>> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observeAllTransactionsForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(emptyList())
+                }
+            } else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allPaymentTokens: StateFlow<List<VerifiedPaymentTokenEntity>> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observePaymentTokensForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(emptyList())
+                }
+            } else flowOf(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val adminConfig: StateFlow<AdminConfig> = _isAdminUnlocked
+        .flatMapLatest { unlocked ->
+            if (unlocked) {
+                repository.observeAdminConfigForAdmin().catch { err ->
+                    unwrapFirestoreError(err)
+                    emit(AdminConfig())
+                }
+            } else flowOf(AdminConfig())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AdminConfig())
+
+    fun ensurePlayerProfile(firebaseUser: FirebaseUser) {
         viewModelScope.launch {
-            runCatching {
-                repository.clearStaleSessionIfMissing()
-                repository.ensureSeedTournaments()
+            _isProfileInitializing.value = true
+            _profileError.value = null
+            try {
+                val adminStatus = repository.checkIsCurrentUserAdmin()
+                _isCurrentUserAdmin.value = adminStatus
+
+                val res = repository.ensurePlayerProfile(firebaseUser)
+                res.onFailure { err ->
+                    _profileError.value = err.localizedMessage ?: "Failed to create your player profile."
+                }
+                if (adminStatus) {
+                    repository.ensureSeedTournamentsIfAdmin()
+                }
+            } finally {
+                _isProfileInitializing.value = false
             }
         }
     }
 
-    fun clearAuthError() {
-        _authError.value = null
+    fun clearAdminAuthError() {
+        _adminAuthError.value = null
     }
 
-    fun registerUser(playerName: String, ffUid: String, password: String, confirmPassword: String) {
+    fun unlockAdmin(
+        password: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         if (_isBusy.value) return
-        _authError.value = null
-        if (password != confirmPassword) {
-            _authError.value = "Passwords do not match."
-            return
-        }
+        _adminAuthError.value = null
         viewModelScope.launch {
             _isBusy.value = true
-            _savedCardPath.value = null
             try {
-                val res = repository.registerUser(playerName, ffUid, password)
-                res.onSuccess { user ->
-                    _authError.value = null
-                    emitSuccess("Account ${user.userId} created! Please take a screenshot.")
+                val res = repository.verifyAdminPassword(password)
+                res.onSuccess {
+                    _isCurrentUserAdmin.value = true
+                    _isAdminUnlocked.value = true
+                    _adminAuthError.value = null
+                    repository.ensureSeedTournamentsIfAdmin()
+                    emitSuccess("Admin Panel unlocked")
+                    onSuccess()
                 }.onFailure { err ->
-                    _authError.value = err.message ?: "Registration failed."
+                    val msg = err.message ?: "Admin verification failed."
+                    _adminAuthError.value = msg
+                    onError(msg)
+                }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    fun lockAdmin() {
+        _isAdminUnlocked.value = false
+        _adminAuthError.value = null
+    }
+
+    fun updateAdminCredentials(
+        currentPassword: String,
+        newEmail: String,
+        newPassword: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                val res = repository.updateAdminCredentials(currentPassword, newEmail, newPassword)
+                res.onSuccess { updated ->
+                    val currentSignedInEmail = Firebase.auth.currentUser?.email?.trim()?.lowercase()
+                    if (currentSignedInEmail != updated.adminEmail.lowercase()) {
+                        _isAdminUnlocked.value = false
+                        _isCurrentUserAdmin.value = false
+                        emitSuccess("Admin credentials updated! Sign in with ${updated.adminEmail} for Admin access.")
+                    } else {
+                        emitSuccess("Admin email & password updated!")
+                    }
+                    onSuccess()
+                }.onFailure { err ->
+                    val msg = err.message ?: "Could not update admin credentials."
+                    onError(msg)
+                    emitError(msg)
                 }
             } finally {
                 _isBusy.value = false
@@ -143,96 +258,25 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             try {
-                val result = CredentialsImageExporter.saveRecoveryCardToGallery(context, user)
-                result.onSuccess { path ->
-                    _savedCardPath.value = path
-                    emitSuccess("Saved to $path")
-                }.onFailure { err ->
-                    emitError(err.message ?: "Could not save recovery image.")
-                }
+                CredentialsImageExporter.saveRecoveryCardToGallery(context, user)
+                    .onSuccess { path -> emitSuccess("ID Card saved to $path") }
+                    .onFailure { err -> emitError(err.message ?: "Could not save ID card image.") }
             } finally {
                 _isBusy.value = false
             }
         }
     }
 
-    fun confirmRecoveryDownloadedAndEnter(userId: String, hasCapturedOrSaved: Boolean = _savedCardPath.value != null) {
-        if (!hasCapturedOrSaved && _savedCardPath.value == null) {
-            emitError("Please take a screenshot or save the image first.")
-            return
-        }
+    fun updateProfile(playerName: String, ffUid: String) {
         viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                val res = repository.completeMandatoryRecoveryDownload(userId)
-                res.onSuccess {
-                    _savedCardPath.value = null
-                    emitSuccess("Welcome to FLCO Tournament!")
-                }.onFailure { err ->
-                    emitError(err.message ?: "Failed to complete setup.")
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    fun loginUser(userId: String, password: String) {
-        _authError.value = null
-        viewModelScope.launch {
-            _isBusy.value = true
-            _savedCardPath.value = null
-            try {
-                val res = repository.loginUser(userId, password)
-                res.onSuccess {
-                    _authError.value = null
-                    emitSuccess("Please take a screenshot before continuing.")
-                }.onFailure { err ->
-                    _authError.value = err.message ?: "Sign in failed."
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    fun loginAdmin(password: String) {
-        _authError.value = null
-        viewModelScope.launch {
-            _isBusy.value = true
-            try {
-                val res = repository.loginAdmin(password)
-                res.onSuccess {
-                    _authError.value = null
-                    emitSuccess("Admin Panel unlocked")
-                }.onFailure { err ->
-                    _authError.value = err.message ?: "Admin login failed."
-                }
-            } finally {
-                _isBusy.value = false
-            }
-        }
-    }
-
-    fun logout() {
-        viewModelScope.launch {
-            _savedCardPath.value = null
-            _authError.value = null
-            repository.logout()
-        }
-    }
-
-    fun updateProfile(userId: String, playerName: String, ffUid: String) {
-        viewModelScope.launch {
-            repository.updatePlayerProfile(userId, playerName, ffUid)
+            repository.updatePlayerProfile(playerName, ffUid)
                 .onSuccess { emitSuccess("Profile updated") }
                 .onFailure { emitError(it.message ?: "Could not update profile.") }
         }
     }
 
     fun joinTournament(
-        userId: String,
-        tournamentId: Long,
+        tournamentId: String,
         inGameName: String,
         ffUid: String,
         teamSize: Int = 1,
@@ -241,7 +285,6 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.joinTournament(
-                userId = userId,
                 tournamentId = tournamentId,
                 inGameName = inGameName,
                 ffUid = ffUid,
@@ -258,14 +301,14 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun requestDeposit(userId: String, amountText: String, method: String, senderNumber: String, trxId: String) {
+    fun requestDeposit(amountText: String, method: String, senderNumber: String, trxId: String) {
         val amount = amountText.toDoubleOrNull()
         if (amount == null) {
             emitError("Enter a valid numeric amount.")
             return
         }
         viewModelScope.launch {
-            repository.requestDeposit(userId, amount, method, senderNumber, trxId)
+            repository.requestDeposit(amount, method, senderNumber, trxId)
                 .onSuccess { outcome ->
                     if (outcome.autoApproved) {
                         emitSuccess("Auto-verified! ৳${outcome.amount.toInt()} added to your wallet instantly!")
@@ -277,6 +320,20 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun requestWithdraw(amountText: String, method: String, receiverNumber: String) {
+        val amount = amountText.toDoubleOrNull()
+        if (amount == null) {
+            emitError("Enter a valid numeric amount.")
+            return
+        }
+        viewModelScope.launch {
+            repository.requestWithdraw(amount, method, receiverNumber)
+                .onSuccess { emitSuccess("Withdrawal request submitted!") }
+                .onFailure { emitError(it.message ?: "Withdrawal request failed.") }
+        }
+    }
+
+    // Admin Operations
     fun savePaymentNumbers(bkash: String, nagad: String, rocket: String, binancePay: String) {
         viewModelScope.launch {
             repository.savePaymentNumbers(
@@ -287,7 +344,7 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
                     binancePay = binancePay
                 )
             )
-                .onSuccess { emitSuccess("Payment receive numbers saved!") }
+                .onSuccess { emitSuccess("Payment receive numbers synced live!") }
                 .onFailure { emitError(it.message ?: "Could not save payment numbers.") }
         }
     }
@@ -308,25 +365,12 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     fun deletePaymentToken(token: VerifiedPaymentTokenEntity) {
         viewModelScope.launch {
             repository.deletePaymentToken(token)
-            emitSuccess("TrxID token removed")
+                .onSuccess { emitSuccess("TrxID token removed") }
+                .onFailure { emitError(it.message ?: "Could not delete TrxID token.") }
         }
     }
 
-    fun requestWithdraw(userId: String, amountText: String, method: String, receiverNumber: String) {
-        val amount = amountText.toDoubleOrNull()
-        if (amount == null) {
-            emitError("Enter a valid numeric amount.")
-            return
-        }
-        viewModelScope.launch {
-            repository.requestWithdraw(userId, amount, method, receiverNumber)
-                .onSuccess { emitSuccess("Withdrawal request submitted!") }
-                .onFailure { emitError(it.message ?: "Withdrawal request failed.") }
-        }
-    }
-
-    // Admin Operations
-    fun approveTransaction(txId: Long) {
+    fun approveTransaction(txId: String) {
         viewModelScope.launch {
             repository.approveTransaction(txId)
                 .onSuccess { emitSuccess("Transaction approved") }
@@ -334,7 +378,7 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun rejectTransaction(txId: Long) {
+    fun rejectTransaction(txId: String) {
         viewModelScope.launch {
             repository.rejectTransaction(txId)
                 .onSuccess { emitSuccess("Transaction rejected") }
@@ -369,20 +413,20 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
                 matchTimeText = matchTimeText,
                 rulesSummary = rulesSummary
             )
-                .onSuccess { emitSuccess("Tournament published!") }
+                .onSuccess { emitSuccess("Tournament published live to all players!") }
                 .onFailure { emitError(it.message ?: "Failed to create tournament.") }
         }
     }
 
     fun updateTournamentRoomAndStatus(
-        tournamentId: Long,
+        tournamentId: String,
         roomId: String,
         roomPassword: String,
         status: String
     ) {
         viewModelScope.launch {
             repository.updateTournamentRoomAndStatus(tournamentId, roomId, roomPassword, status)
-                .onSuccess { emitSuccess("Match room & status updated") }
+                .onSuccess { emitSuccess("Match room & status synced live") }
                 .onFailure { emitError(it.message ?: "Update failed.") }
         }
     }
@@ -390,11 +434,12 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTournament(tournament: TournamentEntity) {
         viewModelScope.launch {
             repository.deleteTournament(tournament)
-            emitSuccess("Tournament removed")
+                .onSuccess { emitSuccess("Tournament removed") }
+                .onFailure { emitError(it.message ?: "Delete failed.") }
         }
     }
 
-    fun awardPrizeToParticipant(registrationId: Long, killsText: String, prizeText: String) {
+    fun awardPrizeToParticipant(registrationId: String, killsText: String, prizeText: String) {
         val kills = killsText.toIntOrNull() ?: 0
         val prize = prizeText.toDoubleOrNull() ?: 0.0
         viewModelScope.launch {
@@ -404,7 +449,7 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun adminAdjustUserWallet(userId: String, amountText: String, isCredit: Boolean, note: String) {
+    fun adminAdjustUserWallet(playerAuthUid: String, userIdLabel: String, amountText: String, isCredit: Boolean, note: String) {
         val raw = amountText.toDoubleOrNull()
         if (raw == null || raw <= 0) {
             emitError("Enter a positive amount.")
@@ -412,37 +457,9 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
         val delta = if (isCredit) raw else -raw
         viewModelScope.launch {
-            repository.adminCreditOrAdjustUserWallet(userId, delta, note)
-                .onSuccess { emitSuccess("Wallet updated for $userId") }
+            repository.adminCreditOrAdjustUserWallet(playerAuthUid, delta, note)
+                .onSuccess { emitSuccess("Wallet updated for $userIdLabel") }
                 .onFailure { emitError(it.message ?: "Wallet adjustment failed.") }
-        }
-    }
-
-    fun adminResetUserPassword(userId: String, newPassword: String) {
-        viewModelScope.launch {
-            repository.adminResetUserPassword(userId, newPassword)
-                .onSuccess { emitSuccess("Password updated for $userId") }
-                .onFailure { emitError(it.message ?: "Password update failed.") }
-        }
-    }
-
-    fun changeAdminPassword(
-        currentPassword: String,
-        newPassword: String,
-        onSuccess: () -> Unit = {},
-        onError: (String) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            repository.changeAdminPassword(currentPassword, newPassword)
-                .onSuccess {
-                    emitSuccess("Admin password changed!")
-                    onSuccess()
-                }
-                .onFailure { err ->
-                    val msg = err.message ?: "Could not change admin password."
-                    onError(msg)
-                    emitError(msg)
-                }
         }
     }
 

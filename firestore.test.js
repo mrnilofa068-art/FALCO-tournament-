@@ -8,12 +8,22 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_uid_1";
-const BOB_UID = "bob_uid_2";
+const ALICE_UID = "alice_uid_123";
+const BOB_UID = "bob_uid_456";
+const ADMIN_UID = "admin_uid_001";
 const ADMIN_EMAIL = "mrnilofa068@gmail.com";
 
-const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
+
+function adminContext() {
+  return testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  });
+}
 
 before(async () => {
   const rules = fs.readFileSync("./firestore.rules", "utf8");
@@ -28,151 +38,174 @@ before(async () => {
 });
 
 after(async () => {
-  if (testEnv) await testEnv.cleanup();
+  if (testEnv) {
+    await testEnv.cleanup();
+  }
 });
 
 beforeEach(async () => {
-  if (testEnv) await testEnv.clearFirestore();
+  if (testEnv) {
+    await testEnv.clearFirestore();
+  }
 });
 
-test("Unauthenticated users cannot read or write any collection", async () => {
-  const unauth = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauth.collection("tournaments").where("status", "in", ["UPCOMING", "LIVE", "COMPLETED"]).get());
-  await assertFails(unauth.collection("players").doc(ALICE_UID).get());
-  await assertFails(unauth.collection("counters").doc("users").get());
+test("Unauthenticated users are denied across all collections", async () => {
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  await assertFails(unauthDb.collection("players").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("tournaments").get());
+  await assertFails(unauthDb.collection("config").doc("admin").get());
+  await assertFails(unauthDb.collection("counters").doc("users").get());
 });
 
-test("Sequential player creation enforces zero starting balance and immutable User ID", async () => {
+test("Sequential counter strictly enforces 1-step increments", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date(Date.now() - 2000);
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 1000);
 
   await assertSucceeds(
     aliceDb.collection("counters").doc("users").set({
       nextSeq: 2,
-      updatedAt: now,
+      updatedAt: past,
     })
   );
 
-  // Reject creating profile with free money
+  // Skipping sequence numbers must fail
   await assertFails(
-    aliceDb.collection("players").doc(ALICE_UID).set({
-      authUid: ALICE_UID,
-      userId: "0000000001",
-      sequenceNumber: 1,
-      playerName: "Hacker",
-      ffUid: "111222",
-      accountPassword: "1234567890",
-      walletBalance: 500,
-      totalWon: 0,
-      matchesPlayed: 0,
-      screenshotConfirmed: false,
-      createdAt: now,
-      updatedAt: now,
+    bobDb.collection("counters").doc("users").update({
+      nextSeq: 5,
+      updatedAt: past,
     })
   );
 
   await assertSucceeds(
+    bobDb.collection("counters").doc("users").update({
+      nextSeq: 3,
+      updatedAt: past,
+    })
+  );
+});
+
+test("Players can only create and update their own profile and cannot inflate wallet balance", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
     aliceDb.collection("players").doc(ALICE_UID).set({
       authUid: ALICE_UID,
+      email: "alice@gmail.com",
       userId: "0000000001",
       sequenceNumber: 1,
-      playerName: "ProGamer",
-      ffUid: "111222",
-      accountPassword: "1234567890",
+      playerName: "AliceFF",
+      ffUid: "123456789",
       walletBalance: 0,
       totalWon: 0,
       matchesPlayed: 0,
-      screenshotConfirmed: false,
-      createdAt: now,
-      updatedAt: now,
+      createdAt: past,
+      updatedAt: past,
     })
   );
 
-  // Reject user changing immutable userId or inflating walletBalance
+  // Self-inflation of walletBalance without admin or valid TrxID token fails
   await assertFails(
     aliceDb.collection("players").doc(ALICE_UID).update({
-      userId: "0000000099",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("players").doc(ALICE_UID).update({
-      walletBalance: 999,
-      matchesPlayed: 0,
+      walletBalance: 5000,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Bob cannot read Alice's profile
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  // Cross-user read/write fails
   await assertFails(bobDb.collection("players").doc(ALICE_UID).get());
-  await assertFails(bobDb.collection("players").where("authUid", "==", ALICE_UID).get());
+  await assertFails(
+    bobDb.collection("players").doc(ALICE_UID).update({
+      playerName: "Hijacked",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });
 
-test("Admin can create tournament, approve deposit, and users can join with filtered queries", async () => {
-  const adminDb = testEnv.authenticatedContext("admin_uid", {
-    email: ADMIN_EMAIL,
+test("Admin config is readable and writable only by verified admin email, and email rotation works", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@gmail.com",
     email_verified: true,
   }).firestore();
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date(Date.now() - 3000);
+  const spoofedAdminDb = testEnv.authenticatedContext("spoof", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+  const admDb = adminContext().firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertFails(aliceDb.collection("config").doc("admin").get());
+  await assertFails(spoofedAdminDb.collection("config").doc("admin").get());
 
   await assertSucceeds(
-    adminDb.collection("tournaments").doc("t1").set({
-      title: "Bermuda Pro Cup",
-      mode: "BR Solo",
+    admDb.collection("config").doc("admin").set({
+      adminEmail: "newadmin@gmail.com",
+      adminPassword: "NewSecretPass99",
+      updatedAt: past,
+    })
+  );
+
+  // Old admin email loses access immediately once config/admin is updated
+  await assertFails(admDb.collection("config").doc("admin").get());
+
+  const newAdmDb = testEnv.authenticatedContext("new_admin_uid", {
+    email: "newadmin@gmail.com",
+    email_verified: true,
+  }).firestore();
+  await assertSucceeds(newAdmDb.collection("config").doc("admin").get());
+});
+
+test("Tournaments and squad registrations align with client queries and ownership", async () => {
+  const admDb = adminContext().firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const past = new Date(Date.now() - 5000);
+
+  await assertSucceeds(
+    admDb.collection("tournaments").doc("tour_1").set({
+      title: "FLCO Squad Cup",
+      mode: "BR Squad",
       mapName: "Bermuda",
-      entryFee: 30,
-      prizePool: 1000,
+      entryFee: 40,
+      prizePool: 2000,
       perKillReward: 15,
       maxSlots: 48,
       joinedCount: 0,
-      matchTimeText: "Today 9 PM",
+      matchTimeText: "Today • 8:00 PM",
       status: "UPCOMING",
       roomId: "",
       roomPassword: "",
-      rulesSummary: "Fair play",
-      createdAt: now,
-      updatedAt: now,
+      rulesSummary: "Fair play.",
+      createdAt: past,
+      updatedAt: past,
     })
   );
 
-  // Query alignment test
+  // Filtered player query on registrations succeeds; unfiltered list fails
   await assertSucceeds(
-    aliceDb.collection("tournaments").where("status", "in", ["UPCOMING", "LIVE", "COMPLETED"]).get()
+    aliceDb.collection("registrations").where("authUid", "==", ALICE_UID).get()
   );
+  await assertFails(aliceDb.collection("registrations").get());
 
-  // Alice creates pending deposit
+  // Creating squad registration succeeds
   await assertSucceeds(
-    aliceDb.collection("wallet_transactions").doc("tx1").set({
+    aliceDb.collection("registrations").doc(`tour_1_${ALICE_UID}`).set({
+      tournamentId: "tour_1",
       authUid: ALICE_UID,
       userId: "0000000001",
-      type: "DEPOSIT",
-      amount: 100,
-      method: "bKash",
-      accountOrSender: "01700000000",
-      referenceCode: "TRX123",
-      status: "PENDING",
-      note: "Deposit request",
-      createdAt: now,
-      updatedAt: now,
-    })
-  );
-
-  // Alice cannot self-approve deposit
-  await assertFails(
-    aliceDb.collection("wallet_transactions").doc("tx1").update({
-      status: "APPROVED",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Admin approves deposit
-  await assertSucceeds(
-    adminDb.collection("wallet_transactions").doc("tx1").update({
-      status: "APPROVED",
-      note: "Approved by Admin",
-      updatedAt: new Date(Date.now() - 1000),
+      inGameName: "SquadLeader",
+      ffUid: "111111111",
+      teamSize: 4,
+      teammateUids: "222222222, 333333333, 444444444",
+      slotNumber: 1,
+      killsAwarded: 0,
+      prizeWon: 0,
+      createdAt: past,
+      updatedAt: past,
     })
   );
 });

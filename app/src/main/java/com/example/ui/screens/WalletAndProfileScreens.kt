@@ -68,11 +68,12 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.local.PaymentNumbers
 import com.example.data.local.TransactionStatus
 import com.example.data.local.TransactionType
 import com.example.data.local.UserEntity
 import com.example.data.local.WalletTransactionEntity
-import com.example.data.preferences.PaymentNumbers
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import com.example.ui.theme.CrimsonAlert
 import com.example.ui.theme.CrimsonContainer
 import com.example.ui.theme.CyberGold
@@ -313,8 +314,8 @@ private fun TransactionRowCard(tx: WalletTransactionEntity) {
     )
     val amountColor = if (isCredit) NeonEmerald else EmberOrangeBright
     val prefix = if (isCredit) "+" else "-"
-    val dateStr = remember(tx.createdAt) {
-        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(tx.createdAt))
+    val dateStr = remember(tx.createdAtMillis) {
+        SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()).format(Date(tx.createdAtMillis))
     }
     val (statusBg, statusFg) = when (tx.status) {
         TransactionStatus.PENDING -> CyberGoldContainer to CyberGold
@@ -624,10 +625,13 @@ private fun WithdrawDialog(
 @Composable
 fun ProfileScreen(
     user: UserEntity,
+    isAdminCandidate: Boolean = false,
+    onOpenAdminMode: () -> Unit = {},
     onUpdateProfile: (String, String) -> Unit,
     onDownloadRecoveryCard: () -> Unit,
     onLogout: () -> Unit
 ) {
+    val context = LocalContext.current
     var showEditDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
@@ -660,36 +664,46 @@ fun ProfileScreen(
                     Spacer(modifier = Modifier.height(12.dp))
                     Text(text = user.playerName, style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
                     Text(text = "FF UID: ${user.ffUid}", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                    if (user.email.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(text = user.email, style = MaterialTheme.typography.labelMedium, color = CyberGold)
+                    }
 
                     Spacer(modifier = Modifier.height(16.dp))
 
-                    // Fixed Uneditable User ID Box (No tap response, number only)
+                    // Fixed Uneditable User ID Box (copyable number only)
                     Surface(
                         color = CyberGoldContainer,
                         shape = RoundedCornerShape(16.dp),
                         border = BorderStroke(1.dp, CyberGold.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(14.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "USER ID",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = CyberGold
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = user.userId,
-                                fontFamily = JetBrainsMonoFontFamily,
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 24.sp,
-                                letterSpacing = 2.sp,
-                                color = TextPrimary
-                            )
+                            Column {
+                                Text(
+                                    text = "PERMANENT USER ID (#${user.sequenceNumber})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CyberGold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = user.userId,
+                                    fontFamily = JetBrainsMonoFontFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 24.sp,
+                                    letterSpacing = 2.sp,
+                                    color = TextPrimary
+                                )
+                            }
+                            IconButton(onClick = { copyText(context, "User ID", user.userId) }) {
+                                Icon(Icons.Default.ContentCopy, contentDescription = "Copy User ID", tint = CyberGold)
+                            }
                         }
                     }
 
@@ -717,6 +731,22 @@ fun ProfileScreen(
                 ) {
                     Text("Account Actions", style = MaterialTheme.typography.titleLarge, color = TextPrimary)
 
+                    if (isAdminCandidate) {
+                        Button(
+                            onClick = onOpenAdminMode,
+                            colors = ButtonDefaults.buttonColors(containerColor = CyberGold, contentColor = ObsidianBg),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(50.dp)
+                                .testTag("profile_open_admin_button")
+                        ) {
+                            Icon(Icons.Default.AdminPanelSettings, contentDescription = null)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Open Admin Command Center")
+                        }
+                    }
+
                     Button(
                         onClick = onDownloadRecoveryCard,
                         colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
@@ -728,7 +758,7 @@ fun ProfileScreen(
                     ) {
                         Icon(Icons.Default.Download, contentDescription = null)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Download Credentials Card Image")
+                        Text("Download Player ID Card Image")
                     }
 
                     OutlinedButton(
@@ -753,7 +783,7 @@ fun ProfileScreen(
                     ) {
                         Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, tint = CrimsonAlert)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Sign Out", color = CrimsonAlert)
+                        Text("Sign Out of Google", color = CrimsonAlert)
                     }
                 }
             }

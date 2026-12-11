@@ -26,40 +26,73 @@ service cloud.firestore {
     function isAdmin() {
       return isSignedIn() && (
         exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (request.auth.token.email == 'mrnilofa068@gmail.com' && request.auth.token.email_verified == true)
+        (
+          exists(/databases/$(database)/documents/config/admin) &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == get(/databases/$(database)/documents/config/admin).data.adminEmail
+        ) ||
+        (
+          !exists(/databases/$(database)/documents/config/admin) &&
+          request.auth.token.email_verified == true &&
+          request.auth.token.email == 'mrnilofa068@gmail.com'
+        )
       );
+    }
+
+    function isValidAdminConfig(data) {
+      return data.keys().hasAll(['adminEmail', 'adminPassword', 'updatedAt']) &&
+             data.keys().hasOnly(['adminEmail', 'adminPassword', 'updatedAt']) &&
+             data.adminEmail is string &&
+             data.adminEmail.size() >= 5 &&
+             data.adminEmail.size() <= 120 &&
+             data.adminEmail.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
+             data.adminPassword is string &&
+             data.adminPassword.size() >= 6 &&
+             data.adminPassword.size() <= 24 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
+    }
+
+    function isValidPaymentNumbers(data) {
+      return data.keys().hasAll(['bkash', 'nagad', 'rocket', 'binancePay', 'updatedAt']) &&
+             data.keys().hasOnly(['bkash', 'nagad', 'rocket', 'binancePay', 'updatedAt']) &&
+             data.bkash is string && data.bkash.size() <= 30 &&
+             data.nagad is string && data.nagad.size() <= 30 &&
+             data.rocket is string && data.rocket.size() <= 30 &&
+             data.binancePay is string && data.binancePay.size() <= 60 &&
+             data.updatedAt is timestamp &&
+             data.updatedAt <= request.time;
     }
 
     function isValidCounter(data) {
       return data.keys().hasAll(['nextSeq', 'updatedAt']) &&
              data.keys().hasOnly(['nextSeq', 'updatedAt']) &&
              data.nextSeq is int &&
-             data.nextSeq >= 1 &&
+             data.nextSeq >= 2 &&
              data.updatedAt is timestamp &&
              data.updatedAt <= request.time;
     }
 
     function isValidPlayer(data) {
       return data.keys().hasAll([
-               'authUid', 'userId', 'sequenceNumber', 'playerName', 'ffUid',
-               'accountPassword', 'walletBalance', 'totalWon', 'matchesPlayed',
-               'screenshotConfirmed', 'createdAt', 'updatedAt'
+               'authUid', 'email', 'userId', 'sequenceNumber', 'playerName', 'ffUid',
+               'walletBalance', 'totalWon', 'matchesPlayed', 'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
-               'authUid', 'userId', 'sequenceNumber', 'playerName', 'ffUid',
-               'accountPassword', 'walletBalance', 'totalWon', 'matchesPlayed',
-               'screenshotConfirmed', 'createdAt', 'updatedAt'
+               'authUid', 'email', 'userId', 'sequenceNumber', 'playerName', 'ffUid',
+               'walletBalance', 'totalWon', 'matchesPlayed', 'lastClaimedTokenId',
+               'createdAt', 'updatedAt'
              ]) &&
              data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
+             data.email is string && data.email.size() <= 120 &&
              data.userId is string && data.userId.size() == 10 && data.userId.matches('^[0-9]{10}$') &&
              data.sequenceNumber is int && data.sequenceNumber >= 1 &&
              data.playerName is string && data.playerName.size() >= 2 && data.playerName.size() <= 40 &&
              data.ffUid is string && data.ffUid.size() >= 1 && data.ffUid.size() <= 30 &&
-             data.accountPassword is string && data.accountPassword.size() == 10 &&
              data.walletBalance is number && data.walletBalance >= 0 &&
              data.totalWon is number && data.totalWon >= 0 &&
              data.matchesPlayed is int && data.matchesPlayed >= 0 &&
-             data.screenshotConfirmed is bool &&
+             (!('lastClaimedTokenId' in data) || (data.lastClaimedTokenId is string && isValidId(data.lastClaimedTokenId))) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -95,17 +128,21 @@ service cloud.firestore {
     function isValidRegistration(data) {
       return data.keys().hasAll([
                'tournamentId', 'authUid', 'userId', 'inGameName', 'ffUid',
-               'slotNumber', 'killsAwarded', 'prizeWon', 'createdAt', 'updatedAt'
+               'teamSize', 'teammateUids', 'slotNumber', 'killsAwarded', 'prizeWon',
+               'createdAt', 'updatedAt'
              ]) &&
              data.keys().hasOnly([
                'tournamentId', 'authUid', 'userId', 'inGameName', 'ffUid',
-               'slotNumber', 'killsAwarded', 'prizeWon', 'createdAt', 'updatedAt'
+               'teamSize', 'teammateUids', 'slotNumber', 'killsAwarded', 'prizeWon',
+               'createdAt', 'updatedAt'
              ]) &&
              data.tournamentId is string && isValidId(data.tournamentId) &&
              data.authUid is string && data.authUid.size() >= 1 && data.authUid.size() <= 128 &&
              data.userId is string && data.userId.size() == 10 &&
              data.inGameName is string && data.inGameName.size() >= 1 && data.inGameName.size() <= 40 &&
              data.ffUid is string && data.ffUid.size() >= 1 && data.ffUid.size() <= 30 &&
+             data.teamSize is int && data.teamSize in [1, 2, 4] &&
+             data.teammateUids is string && data.teammateUids.size() <= 160 &&
              data.slotNumber is int && data.slotNumber >= 1 && data.slotNumber <= 100 &&
              data.killsAwarded is int && data.killsAwarded >= 0 &&
              data.prizeWon is number && data.prizeWon >= 0 &&
@@ -137,9 +174,41 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
+    function isValidPaymentToken(data) {
+      return data.keys().hasAll([
+               'method', 'trxId', 'amount', 'senderHint', 'claimed', 'createdAt', 'updatedAt'
+             ]) &&
+             data.keys().hasOnly([
+               'method', 'trxId', 'amount', 'senderHint', 'claimed',
+               'claimedByUserId', 'claimedByAuthUid', 'claimedAt', 'createdAt', 'updatedAt'
+             ]) &&
+             data.method is string && data.method.size() >= 1 && data.method.size() <= 40 &&
+             data.trxId is string && data.trxId.size() >= 4 && data.trxId.size() <= 40 &&
+             data.amount is number && data.amount > 0 &&
+             data.senderHint is string && data.senderHint.size() <= 40 &&
+             data.claimed is bool &&
+             (!('claimedByUserId' in data) || (data.claimedByUserId is string && data.claimedByUserId.size() == 10)) &&
+             (!('claimedByAuthUid' in data) || (data.claimedByAuthUid is string && data.claimedByAuthUid.size() <= 128)) &&
+             (!('claimedAt' in data) || (data.claimedAt is timestamp && data.claimedAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
     match /admins/{uid} {
       allow get: if isSignedIn() && isValidId(uid) && request.auth.uid == uid;
       allow list, write: if false;
+    }
+
+    match /config/admin {
+      allow get: if isAdmin();
+      allow list, delete: if false;
+      allow create, update: if isAdmin() && isValidAdminConfig(incoming());
+    }
+
+    match /config/payment_numbers {
+      allow get: if isSignedIn();
+      allow list, delete: if false;
+      allow create, update: if isAdmin() && isValidPaymentNumbers(incoming());
     }
 
     match /counters/users {
@@ -160,12 +229,13 @@ service cloud.firestore {
 
       allow create: if isSignedIn() &&
                        isValidId(authUid) &&
+                       isValidPlayer(incoming()) &&
                        request.auth.uid == authUid &&
                        incoming().authUid == request.auth.uid &&
                        incoming().walletBalance == 0 &&
                        incoming().totalWon == 0 &&
                        incoming().matchesPlayed == 0 &&
-                       isValidPlayer(incoming());
+                       !('lastClaimedTokenId' in incoming());
 
       allow update: if isSignedIn() &&
                        isValidId(authUid) &&
@@ -179,12 +249,24 @@ service cloud.firestore {
                          (
                            request.auth.uid == authUid &&
                            (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'ffUid', 'screenshotConfirmed', 'updatedAt']) ||
+                             incoming().diff(existing()).affectedKeys().hasOnly(['playerName', 'ffUid', 'updatedAt']) ||
                              (
                                incoming().walletBalance <= existing().walletBalance &&
                                incoming().walletBalance >= 0 &&
                                incoming().totalWon == existing().totalWon &&
                                incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'matchesPlayed', 'updatedAt'])
+                             ) ||
+                             (
+                               'lastClaimedTokenId' in incoming() &&
+                               isValidId(incoming().lastClaimedTokenId) &&
+                               incoming().totalWon == existing().totalWon &&
+                               incoming().matchesPlayed == existing().matchesPlayed &&
+                               incoming().diff(existing()).affectedKeys().hasOnly(['walletBalance', 'lastClaimedTokenId', 'updatedAt']) &&
+                               exists(/databases/$(database)/documents/verified_payment_tokens/$(incoming().lastClaimedTokenId)) &&
+                               get(/databases/$(database)/documents/verified_payment_tokens/$(incoming().lastClaimedTokenId)).data.claimed == false &&
+                               getAfter(/databases/$(database)/documents/verified_payment_tokens/$(incoming().lastClaimedTokenId)).data.claimed == true &&
+                               getAfter(/databases/$(database)/documents/verified_payment_tokens/$(incoming().lastClaimedTokenId)).data.claimedByAuthUid == request.auth.uid &&
+                               incoming().walletBalance == existing().walletBalance + get(/databases/$(database)/documents/verified_payment_tokens/$(incoming().lastClaimedTokenId)).data.amount
                              )
                            )
                          )
@@ -256,7 +338,13 @@ service cloud.firestore {
                            incoming().authUid == request.auth.uid &&
                            (
                              (incoming().type in ['DEPOSIT', 'WITHDRAW'] && incoming().status == 'PENDING') ||
-                             (incoming().type == 'ENTRY_FEE' && incoming().status == 'COMPLETED')
+                             (incoming().type == 'ENTRY_FEE' && incoming().status == 'COMPLETED') ||
+                             (
+                               incoming().type == 'DEPOSIT' &&
+                               incoming().status == 'APPROVED' &&
+                               existsAfter(/databases/$(database)/documents/players/$(request.auth.uid)) &&
+                               'lastClaimedTokenId' in getAfter(/databases/$(database)/documents/players/$(request.auth.uid)).data
+                             )
                            )
                          )
                        );
@@ -273,6 +361,32 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt;
 
       allow delete: if false;
+    }
+
+    match /verified_payment_tokens/{tokenId} {
+      allow get: if isSignedIn() && isValidId(tokenId);
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(tokenId) && isValidPaymentToken(incoming());
+      allow delete: if isAdmin() && isValidId(tokenId);
+
+      allow update: if isSignedIn() &&
+                       isValidId(tokenId) &&
+                       isValidPaymentToken(incoming()) &&
+                       incoming().method == existing().method &&
+                       incoming().trxId == existing().trxId &&
+                       incoming().amount == existing().amount &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         isAdmin() ||
+                         (
+                           existing().claimed == false &&
+                           incoming().claimed == true &&
+                           incoming().claimedByAuthUid == request.auth.uid &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'claimed', 'claimedByUserId', 'claimedByAuthUid', 'claimedAt', 'updatedAt'
+                           ])
+                         )
+                       );
     }
   }
 }

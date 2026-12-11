@@ -1,58 +1,74 @@
 {
   "entities": {
-    "Counter": {
-      "title": "Counter",
-      "description": "Sequential user ID counter tracking the next 10-digit player number.",
+    "AdminConfig": {
+      "title": "AdminConfig",
+      "description": "Protected Admin credentials configuration allowing authorized admin email and password updates.",
       "type": "object",
       "properties": {
-        "nextSeq": {
-          "type": "integer",
-          "description": "Next sequence number starting at 1 (formatted as 0000000001)."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp of the last increment."
-        }
+        "adminEmail": { "type": "string" },
+        "adminPassword": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminEmail", "adminPassword", "updatedAt"]
+    },
+    "PaymentNumbers": {
+      "title": "PaymentNumbers",
+      "description": "Admin receive numbers for bKash, Nagad, Rocket, and Binance Pay.",
+      "type": "object",
+      "properties": {
+        "bkash": { "type": "string" },
+        "nagad": { "type": "string" },
+        "rocket": { "type": "string" },
+        "binancePay": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["bkash", "nagad", "rocket", "binancePay", "updatedAt"]
+    },
+    "Counter": {
+      "title": "Counter",
+      "description": "Global atomic sequential counter assigning unique 10-digit User IDs across all devices.",
+      "type": "object",
+      "properties": {
+        "nextSeq": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["nextSeq", "updatedAt"]
     },
     "PlayerProfile": {
       "title": "PlayerProfile",
-      "description": "Registered FLCO Tournament player profile with immutable 10-digit User ID and wallet balance.",
+      "description": "Google-authenticated FLCO Tournament player profile with immutable 10-digit User ID.",
       "type": "object",
       "properties": {
         "authUid": { "type": "string" },
+        "email": { "type": "string" },
         "userId": { "type": "string" },
         "sequenceNumber": { "type": "integer" },
         "playerName": { "type": "string" },
         "ffUid": { "type": "string" },
-        "accountPassword": { "type": "string" },
         "walletBalance": { "type": "number" },
         "totalWon": { "type": "number" },
         "matchesPlayed": { "type": "integer" },
-        "screenshotConfirmed": { "type": "boolean" },
+        "lastClaimedTokenId": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": [
         "authUid",
+        "email",
         "userId",
         "sequenceNumber",
         "playerName",
         "ffUid",
-        "accountPassword",
         "walletBalance",
         "totalWon",
         "matchesPlayed",
-        "screenshotConfirmed",
         "createdAt",
         "updatedAt"
       ]
     },
     "Tournament": {
       "title": "Tournament",
-      "description": "Free Fire tournament event with entry fee, prize pool, room credentials, and slots.",
+      "description": "Free Fire tournament match with mode, entry fee, prize pool, room credentials, and slots.",
       "type": "object",
       "properties": {
         "title": { "type": "string" },
@@ -91,7 +107,7 @@
     },
     "Registration": {
       "title": "Registration",
-      "description": "Player entry record for a tournament match.",
+      "description": "Player or squad registration record for a tournament match.",
       "type": "object",
       "properties": {
         "tournamentId": { "type": "string" },
@@ -99,6 +115,8 @@
         "userId": { "type": "string" },
         "inGameName": { "type": "string" },
         "ffUid": { "type": "string" },
+        "teamSize": { "type": "integer" },
+        "teammateUids": { "type": "string" },
         "slotNumber": { "type": "integer" },
         "killsAwarded": { "type": "integer" },
         "prizeWon": { "type": "number" },
@@ -111,6 +129,8 @@
         "userId",
         "inGameName",
         "ffUid",
+        "teamSize",
+        "teammateUids",
         "slotNumber",
         "killsAwarded",
         "prizeWon",
@@ -120,7 +140,7 @@
     },
     "WalletTransaction": {
       "title": "WalletTransaction",
-      "description": "Wallet ledger record for deposits, withdrawals, entry fees, and prizes.",
+      "description": "Wallet ledger record for deposits, withdrawals, match fees, and prize payouts.",
       "type": "object",
       "properties": {
         "authUid": { "type": "string" },
@@ -154,28 +174,66 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "VerifiedPaymentToken": {
+      "title": "VerifiedPaymentToken",
+      "description": "Admin-saved received TrxID token for automatic instant deposit matching.",
+      "type": "object",
+      "properties": {
+        "method": { "type": "string" },
+        "trxId": { "type": "string" },
+        "amount": { "type": "number" },
+        "senderHint": { "type": "string" },
+        "claimed": { "type": "boolean" },
+        "claimedByUserId": { "type": "string" },
+        "claimedByAuthUid": { "type": "string" },
+        "claimedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "method",
+        "trxId",
+        "amount",
+        "senderHint",
+        "claimed",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
+    "/config/admin": {
+      "schema": { "$ref": "#/entities/AdminConfig" },
+      "description": "Admin email and password settings (admin-only)."
+    },
+    "/config/payment_numbers": {
+      "schema": { "$ref": "#/entities/PaymentNumbers" },
+      "description": "Admin payment numbers visible to signed-in players."
+    },
     "/counters/users": {
       "schema": { "$ref": "#/entities/Counter" },
-      "description": "Atomic sequential counter for 10-digit User IDs."
+      "description": "Atomic sequential counter for global 10-digit User IDs."
     },
     "/players/{authUid}": {
       "schema": { "$ref": "#/entities/PlayerProfile" },
-      "description": "User profiles keyed by Firebase Auth UID."
+      "description": "Player profiles keyed by Firebase Auth UID."
     },
     "/tournaments/{tournamentId}": {
       "schema": { "$ref": "#/entities/Tournament" },
-      "description": "Free Fire tournaments."
+      "description": "Free Fire tournaments synced across all devices."
     },
-    "/registrations/{registrationId}": {
+    "/registrations/{regId}": {
       "schema": { "$ref": "#/entities/Registration" },
       "description": "Tournament registrations keyed by tournamentId_authUid."
     },
     "/wallet_transactions/{txId}": {
       "schema": { "$ref": "#/entities/WalletTransaction" },
-      "description": "Wallet deposits, withdrawals, match fees, and prize payouts."
+      "description": "Wallet transactions synced between players and admin."
+    },
+    "/verified_payment_tokens/{tokenId}": {
+      "schema": { "$ref": "#/entities/VerifiedPaymentToken" },
+      "description": "Admin-saved TrxID tokens keyed by method_trxId for auto-credit verification."
     }
   }
 }

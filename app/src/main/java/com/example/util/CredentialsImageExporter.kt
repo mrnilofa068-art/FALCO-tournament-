@@ -93,7 +93,7 @@ object CredentialsImageExporter {
             letterSpacing = 0.14f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("OFFICIAL ACCOUNT RECOVERY PASS", width / 2f, 232f, subtitlePaint)
+        canvas.drawText("OFFICIAL PLAYER ARENA PASS", width / 2f, 232f, subtitlePaint)
 
         // Player info label
         val sectionLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -110,10 +110,10 @@ object CredentialsImageExporter {
         }
 
         canvas.drawText("PLAYER NAME (IGN)", 112f, 385f, sectionLabelPaint)
-        canvas.drawText(user.playerName, 112f, 440f, valuePaint)
+        canvas.drawText(user.playerName.take(20), 112f, 440f, valuePaint)
 
         canvas.drawText("FREE FIRE UID", 640f, 385f, sectionLabelPaint)
-        canvas.drawText(user.ffUid, 640f, 440f, valuePaint)
+        canvas.drawText(user.ffUid.take(18), 640f, 440f, valuePaint)
 
         // Fixed User ID Highlight Box
         val idBoxRect = RectF(104f, 510f, width - 104f, 745f)
@@ -135,7 +135,7 @@ object CredentialsImageExporter {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("FIXED 10-DIGIT USER ID (PERMANENT)", width / 2f, 575f, boxLabelPaint)
+        canvas.drawText("FIXED 10-DIGIT USER ID (GLOBAL)", width / 2f, 575f, boxLabelPaint)
 
         val monoBigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -146,36 +146,44 @@ object CredentialsImageExporter {
         }
         canvas.drawText(user.userId, width / 2f, 685f, monoBigPaint)
 
-        // Password Highlight Box
-        val passBoxRect = RectF(104f, 795f, width - 104f, 1020f)
-        canvas.drawRoundRect(passBoxRect, 28f, 28f, boxBgPaint)
+        // Linked Google Account Box
+        val emailBoxRect = RectF(104f, 795f, width - 104f, 1020f)
+        canvas.drawRoundRect(emailBoxRect, 28f, 28f, boxBgPaint)
 
-        val passBoxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val emailBoxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             style = Paint.Style.STROKE
             strokeWidth = 3f
             color = Color.parseColor("#FF5722")
         }
-        canvas.drawRoundRect(passBoxRect, 28f, 28f, passBoxStroke)
+        canvas.drawRoundRect(emailBoxRect, 28f, 28f, emailBoxStroke)
 
-        val passLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        val emailLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FF784E")
             textSize = 28f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("ACCOUNT PASSWORD (10 CHARACTERS)", width / 2f, 860f, passLabelPaint)
-        canvas.drawText(user.password, width / 2f, 965f, monoBigPaint)
+        canvas.drawText("LINKED GOOGLE ACCOUNT", width / 2f, 860f, emailLabelPaint)
+
+        val emailText = user.email.ifBlank { "Google Verified Account" }
+        val emailValuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = if (emailText.length > 28) 34f else 44f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText(emailText, width / 2f, 955f, emailValuePaint)
 
         // Footer instructions
         val dateStr = SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault())
-            .format(Date(user.createdAt))
+            .format(Date(user.createdAtMillis))
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#00E676")
             textSize = 28f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("KEEP THIS CARD SAFE IN YOUR PHONE GALLERY", width / 2f, 1125f, footerPaint)
+        canvas.drawText("CLOUD SYNCED ACROSS ALL DEVICES", width / 2f, 1125f, footerPaint)
 
         val subFooterPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#9AA5BA")
@@ -183,8 +191,8 @@ object CredentialsImageExporter {
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("Use your fixed User ID and Password to recover access anytime.", width / 2f, 1178f, subFooterPaint)
-        canvas.drawText("Account #${user.sequenceNumber}  •  Created $dateStr", width / 2f, 1232f, subFooterPaint)
+        canvas.drawText("Sign in with Google anytime to access your wallet & matches.", width / 2f, 1178f, subFooterPaint)
+        canvas.drawText("Player #${user.sequenceNumber}  •  Joined $dateStr", width / 2f, 1232f, subFooterPaint)
 
         return bitmap
     }
