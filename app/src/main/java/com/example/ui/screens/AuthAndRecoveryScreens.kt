@@ -369,7 +369,8 @@ private fun SignInCard(
                     userId = sanitizeDigitsInput(input, 10)
                     onClearError()
                 },
-                label = { Text("10-Digit User ID (e.g. 0000000001)") },
+                label = { Text("User ID (10 digits)", maxLines = 1) },
+                placeholder = { Text("0000000001") },
                 leadingIcon = { Icon(Icons.Default.Badge, contentDescription = null, tint = CyberGold) },
                 trailingIcon = {
                     PasteIconButton(
@@ -399,7 +400,7 @@ private fun SignInCard(
                     password = sanitizePasswordInput(password, it)
                     onClearError()
                 },
-                label = { Text("Password (${password.length}/10)") },
+                label = { Text("Password (${password.length}/10)", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -563,7 +564,7 @@ private fun RegisterCard(
                     ffUid = sanitizeDigitsInput(it, 15)
                     onClearError()
                 },
-                label = { Text("Free Fire UID (Optional)") },
+                label = { Text("FF UID (Optional)", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.SportsEsports, contentDescription = null, tint = TextSecondary) },
                 trailingIcon = {
                     PasteIconButton(
@@ -593,7 +594,7 @@ private fun RegisterCard(
                     password = sanitizePasswordInput(password, it)
                     onClearError()
                 },
-                label = { Text("Password (${password.length}/10)") },
+                label = { Text("Password (${password.length}/10)", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -639,7 +640,7 @@ private fun RegisterCard(
                     confirmPassword = sanitizePasswordInput(confirmPassword, it)
                     onClearError()
                 },
-                label = { Text("Confirm Password (${confirmPassword.length}/10)") },
+                label = { Text("Confirm (${confirmPassword.length}/10)", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null, tint = TextSecondary) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -759,16 +760,16 @@ private fun AdminLoginCard(
             OutlinedTextField(
                 value = password,
                 onValueChange = {
-                    password = sanitizePasswordInput(password, it)
+                    password = it.replace("\r", "").replace("\n", "").take(24)
                     onClearError()
                 },
-                label = { Text("Admin Password (${password.length}/10)") },
+                label = { Text("Admin Password", maxLines = 1) },
                 leadingIcon = { Icon(Icons.Default.Shield, contentDescription = null, tint = EmberOrange) },
                 trailingIcon = {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         PasteIconButton(
                             onPaste = { pasted ->
-                                password = sanitizePasswordInput(password, pasted)
+                                password = pasted.replace("\r", "").replace("\n", "").trim().take(24)
                                 onClearError()
                             },
                             contentDescription = "Paste Admin Password"
@@ -789,7 +790,7 @@ private fun AdminLoginCard(
                 ),
                 keyboardActions = KeyboardActions(onDone = { submit() }),
                 supportingText = {
-                    Text("Default 10-digit password: 1122334455", color = TextMuted)
+                    Text("Authorized admin access only.", color = TextMuted)
                 },
                 singleLine = true,
                 colors = flcoFieldColors(),

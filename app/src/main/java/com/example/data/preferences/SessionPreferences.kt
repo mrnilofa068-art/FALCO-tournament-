@@ -5,6 +5,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -45,7 +46,12 @@ class SessionPreferences(private val context: Context) {
         private val KEY_NAGAD_NUMBER = stringPreferencesKey("pay_nagad_number")
         private val KEY_ROCKET_NUMBER = stringPreferencesKey("pay_rocket_number")
         private val KEY_BINANCE_ID = stringPreferencesKey("pay_binance_id")
+        private val KEY_LAST_USER_SEQUENCE = longPreferencesKey("last_user_sequence")
         const val DEFAULT_ADMIN_PASSWORD = "1122334455"
+    }
+
+    val lastUserSequenceFlow: Flow<Long> = context.sessionDataStore.data.map { prefs ->
+        prefs[KEY_LAST_USER_SEQUENCE] ?: 0L
     }
 
     val sessionFlow: Flow<SessionState> = context.sessionDataStore.data.map { prefs ->
@@ -116,6 +122,19 @@ class SessionPreferences(private val context: Context) {
     suspend fun setAdminPassword(newPassword: String) {
         context.sessionDataStore.edit { prefs ->
             prefs[KEY_ADMIN_PASSWORD] = newPassword
+        }
+    }
+
+    suspend fun getLastUserSequence(): Long {
+        return context.sessionDataStore.data.first()[KEY_LAST_USER_SEQUENCE] ?: 0L
+    }
+
+    suspend fun updateLastUserSequence(sequenceNumber: Long) {
+        context.sessionDataStore.edit { prefs ->
+            val current = prefs[KEY_LAST_USER_SEQUENCE] ?: 0L
+            if (sequenceNumber > current) {
+                prefs[KEY_LAST_USER_SEQUENCE] = sequenceNumber
+            }
         }
     }
 }

@@ -41,6 +41,8 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LockReset
 import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.People
+import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
@@ -79,6 +81,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import com.example.data.local.RegistrationEntity
 import com.example.data.local.TournamentEntity
@@ -129,7 +133,7 @@ fun AdminPanelScreen(
     onDeletePaymentToken: (VerifiedPaymentTokenEntity) -> Unit,
     onAdjustUserWallet: (String, String, Boolean, String) -> Unit,
     onResetUserPassword: (String, String) -> Unit,
-    onChangeAdminPassword: (String, String) -> Unit,
+    onChangeAdminPassword: (String, String, () -> Unit, (String) -> Unit) -> Unit,
     onLogout: () -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -253,7 +257,8 @@ fun AdminPanelScreen(
                 else -> AdminUsersTab(
                     users = allUsers,
                     onAdjustWallet = onAdjustUserWallet,
-                    onResetPassword = onResetUserPassword
+                    onResetPassword = onResetUserPassword,
+                    onOpenChangeAdminPassword = { showAdminPasswordDialog = true }
                 )
             }
         }
@@ -272,9 +277,8 @@ fun AdminPanelScreen(
     if (showAdminPasswordDialog) {
         ChangeAdminPasswordDialog(
             onDismiss = { showAdminPasswordDialog = false },
-            onConfirm = { curr, next ->
-                onChangeAdminPassword(curr, next)
-                showAdminPasswordDialog = false
+            onConfirm = { curr, next, onSuccess, onError ->
+                onChangeAdminPassword(curr, next, onSuccess, onError)
             }
         )
     }
@@ -887,7 +891,8 @@ private fun AdminWalletRequestsTab(
 private fun AdminUsersTab(
     users: List<UserEntity>,
     onAdjustWallet: (String, String, Boolean, String) -> Unit,
-    onResetPassword: (String, String) -> Unit
+    onResetPassword: (String, String) -> Unit,
+    onOpenChangeAdminPassword: () -> Unit
 ) {
     var walletTarget by remember { mutableStateOf<UserEntity?>(null) }
     var resetTarget by remember { mutableStateOf<UserEntity?>(null) }
@@ -897,6 +902,43 @@ private fun AdminUsersTab(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = SlateSurface),
+                shape = RoundedCornerShape(16.dp),
+                border = BorderStroke(1.dp, EmberOrange.copy(alpha = 0.45f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Admin Security", style = MaterialTheme.typography.titleMedium, color = CyberGold)
+                        Text(
+                            "Change your admin login password anytime.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = onOpenChangeAdminPassword,
+                        colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.testTag("open_change_admin_pass_button")
+                    ) {
+                        Icon(Icons.Default.Password, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Change")
+                    }
+                }
+            }
+        }
+
         item {
             Text("Registered Player Accounts", style = MaterialTheme.typography.headlineMedium, color = TextPrimary)
             Text(
@@ -1411,47 +1453,114 @@ private fun TournamentPlayersDialog(
 @Composable
 private fun ChangeAdminPasswordDialog(
     onDismiss: () -> Unit,
-    onConfirm: (String, String) -> Unit
+    onConfirm: (String, String, () -> Unit, (String) -> Unit) -> Unit
 ) {
     var currentPass by remember { mutableStateOf("") }
     var newPass by remember { mutableStateOf("") }
+    var confirmPass by remember { mutableStateOf("") }
+    var showPass by remember { mutableStateOf(false) }
+    var dialogError by remember { mutableStateOf<String?>(null) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = SlateSurface,
         title = { Text("Change Admin Password", color = TextPrimary) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 OutlinedTextField(
                     value = currentPass,
-                    onValueChange = { currentPass = sanitizePasswordInput(currentPass, it) },
-                    label = { Text("Current Password (${currentPass.length}/10)") },
-                    trailingIcon = {
-                        PasteIconButton(onPaste = { currentPass = sanitizePasswordInput(currentPass, it) })
+                    onValueChange = {
+                        currentPass = it.replace("\r", "").replace("\n", "").take(24)
+                        dialogError = null
                     },
+                    label = { Text("Current Password", maxLines = 1) },
+                    trailingIcon = {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            PasteIconButton(onPaste = {
+                                currentPass = it.replace("\r", "").replace("\n", "").trim().take(24)
+                                dialogError = null
+                            })
+                            IconButton(onClick = { showPass = !showPass }) {
+                                Icon(
+                                    imageVector = if (showPass) Icons.Default.VisibilityOff else Icons.Default.Visibility,
+                                    contentDescription = "Toggle password",
+                                    tint = TextSecondary
+                                )
+                            }
+                        }
+                    },
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true,
                     colors = flcoFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("admin_current_pass_input")
                 )
                 OutlinedTextField(
                     value = newPass,
-                    onValueChange = { newPass = sanitizePasswordInput(newPass, it) },
-                    label = { Text("New 10-Char Password (${newPass.length}/10)") },
-                    trailingIcon = {
-                        PasteIconButton(onPaste = { newPass = sanitizePasswordInput(newPass, it) })
+                    onValueChange = {
+                        newPass = it.replace("\r", "").replace("\n", "").take(24)
+                        dialogError = null
                     },
+                    label = { Text("New Password (6–24 chars)", maxLines = 1) },
+                    trailingIcon = {
+                        PasteIconButton(onPaste = {
+                            newPass = it.replace("\r", "").replace("\n", "").trim().take(24)
+                            dialogError = null
+                        })
+                    },
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
                     singleLine = true,
                     colors = flcoFieldColors(),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth().testTag("admin_new_pass_input")
                 )
+                OutlinedTextField(
+                    value = confirmPass,
+                    onValueChange = {
+                        confirmPass = it.replace("\r", "").replace("\n", "").take(24)
+                        dialogError = null
+                    },
+                    label = { Text("Confirm New Password", maxLines = 1) },
+                    trailingIcon = {
+                        PasteIconButton(onPaste = {
+                            confirmPass = it.replace("\r", "").replace("\n", "").trim().take(24)
+                            dialogError = null
+                        })
+                    },
+                    visualTransformation = if (showPass) VisualTransformation.None else PasswordVisualTransformation(),
+                    singleLine = true,
+                    colors = flcoFieldColors(),
+                    modifier = Modifier.fillMaxWidth().testTag("admin_confirm_new_pass_input")
+                )
+
+                dialogError?.let { err ->
+                    Text(err, style = MaterialTheme.typography.labelMedium, color = CrimsonAlert)
+                }
             }
         },
         confirmButton = {
             Button(
-                onClick = { onConfirm(currentPass, newPass) },
-                colors = ButtonDefaults.buttonColors(containerColor = EmberOrange)
+                onClick = {
+                    val cleanCurr = currentPass.trim()
+                    val cleanNew = newPass.trim()
+                    val cleanConfirm = confirmPass.trim()
+                    when {
+                        cleanCurr.isEmpty() -> dialogError = "Enter your current admin password."
+                        cleanNew.length !in 6..24 -> dialogError = "New password must be 6–24 characters."
+                        cleanNew != cleanConfirm -> dialogError = "New passwords do not match."
+                        else -> onConfirm(
+                            cleanCurr,
+                            cleanNew,
+                            { onDismiss() },
+                            { errMsg -> dialogError = errMsg }
+                        )
+                    }
+                },
+                colors = ButtonDefaults.buttonColors(containerColor = EmberOrange),
+                modifier = Modifier.testTag("admin_change_pass_save_button")
             ) {
-                Text("Update")
+                Text("Update Password")
             }
         },
         dismissButton = {

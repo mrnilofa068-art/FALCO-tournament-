@@ -116,6 +116,7 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun registerUser(playerName: String, ffUid: String, password: String, confirmPassword: String) {
+        if (_isBusy.value) return
         _authError.value = null
         if (password != confirmPassword) {
             _authError.value = "Passwords do not match."
@@ -425,11 +426,23 @@ class FlcoViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun changeAdminPassword(currentPassword: String, newPassword: String) {
+    fun changeAdminPassword(
+        currentPassword: String,
+        newPassword: String,
+        onSuccess: () -> Unit = {},
+        onError: (String) -> Unit = {}
+    ) {
         viewModelScope.launch {
             repository.changeAdminPassword(currentPassword, newPassword)
-                .onSuccess { emitSuccess("Admin password changed") }
-                .onFailure { emitError(it.message ?: "Could not change admin password.") }
+                .onSuccess {
+                    emitSuccess("Admin password changed!")
+                    onSuccess()
+                }
+                .onFailure { err ->
+                    val msg = err.message ?: "Could not change admin password."
+                    onError(msg)
+                    emitError(msg)
+                }
         }
     }
 

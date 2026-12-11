@@ -14,8 +14,8 @@ import com.example.data.preferences.PaymentNumbers
 import com.example.data.preferences.SessionPreferences
 import com.example.data.preferences.SessionState
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlin.math.abs
 
 data class DepositOutcome(
@@ -49,8 +49,11 @@ class FlcoRepository(
     val allTransactionsFlow: Flow<List<WalletTransactionEntity>> = transactionDao.observeAllTransactions()
     val allPaymentTokensFlow: Flow<List<VerifiedPaymentTokenEntity>> = tokenDao.observeAllTokens()
 
-    val nextUserIdPreviewFlow: Flow<String> = userDao.observeMaxSequenceNumber().map { maxSeq ->
-        formatSequentialUserId((maxSeq ?: 0L) + 1L)
+    val nextUserIdPreviewFlow: Flow<String> = combine(
+        userDao.observeMaxSequenceNumber(),
+        sessionPrefs.lastUserSequenceFlow
+    ) { dbMaxSeq, prefsLastSeq ->
+        formatSequentialUserId(maxOf(dbMaxSeq ?: 0L, prefsLastSeq) + 1L)
     }
 
     fun observeUser(userId: String): Flow<UserEntity?> = userDao.observeUser(userId)
@@ -118,9 +121,22 @@ class FlcoRepository(
             return Result.failure(IllegalArgumentException("Password must be exactly 10 digits or characters."))
         }
         return runCatching {
+            val lastAllocated = sessionPrefs.getLastUserSequence()
             val created = db.withTransaction {
-                val nextSeq = (userDao.getMaxSequenceNumber() ?: 0L) + 1L
-                val fixedId = formatSequentialUserId(nextSeq)
+                if (cleanFfUid.isNotEmpty()) {
+                    val existingUidUser = userDao.getUserByFfUid(cleanFfUid)
+                    if (existingUidUser != null) {
+                        throw IllegalArgumentException(
+                            "Free Fire UID $cleanFfUid is already linked to User ID ${existingUidUser.userId}. Duplicate accounts are not allowed."
+                        )
+                    }
+                }
+                var nextSeq = maxOf(userDao.getMaxSequenceNumber() ?: 0L, lastAllocated) + 1L
+                var fixedId = formatSequentialUserId(nextSeq)
+                while (userDao.getUserById(fixedId) != null || userDao.getUserBySequenceNumber(nextSeq) != null) {
+                    nextSeq += 1L
+                    fixedId = formatSequentialUserId(nextSeq)
+                }
                 val finalFfUid = cleanFfUid.ifEmpty { "FF-${fixedId.takeLast(6)}" }.take(30)
                 val user = UserEntity(
                     userId = fixedId,
@@ -133,6 +149,7 @@ class FlcoRepository(
                 userDao.insertUser(user)
                 user
             }
+            sessionPrefs.updateLastUserSequence(created.sequenceNumber)
             sessionPrefs.setPendingRecoveryUser(created.userId)
             created
         }
@@ -170,18 +187,13 @@ class FlcoRepository(
     suspend fun loginAdmin(password: String): Result<Unit> = runCatching {
         val cleanPass = password.trim()
         if (cleanPass.isEmpty()) {
-            throw IllegalArgumentException("Enter the 10-digit admin password (default: 1122334455).")
+            throw IllegalArgumentException("Enter your admin password.")
         }
         val expected = sessionPrefs.getAdminPassword()
         val isDefaultWithKeyboardQuirk = expected == SessionPreferences.DEFAULT_ADMIN_PASSWORD &&
             cleanPass.replace(" ", "").equals(expected, ignoreCase = true)
         if (cleanPass != expected && !isDefaultWithKeyboardQuirk) {
-            val hint = if (expected == SessionPreferences.DEFAULT_ADMIN_PASSWORD) {
-                "Invalid admin password (entered ${cleanPass.length}/10 chars; default: 1122334455). Tap the eye icon to verify."
-            } else {
-                "Invalid admin password (entered ${cleanPass.length}/10 chars). Tap the eye icon to verify."
-            }
-            throw IllegalArgumentException(hint)
+            throw IllegalArgumentException("Invalid admin password. Please try again.")
         }
         sessionPrefs.setAdminLoggedIn(true)
     }
@@ -192,8 +204,8 @@ class FlcoRepository(
             return Result.failure(IllegalArgumentException("Current admin password is incorrect."))
         }
         val cleanNew = newPassword.trim()
-        if (cleanNew.length != 10) {
-            return Result.failure(IllegalArgumentException("New admin password must be exactly 10 digits or characters."))
+        if (cleanNew.length !in 6..24) {
+            return Result.failure(IllegalArgumentException("New admin password must be 6–24 characters."))
         }
         sessionPrefs.setAdminPassword(cleanNew)
         return Result.success(Unit)
@@ -221,6 +233,12 @@ class FlcoRepository(
             return Result.failure(IllegalArgumentException("Free Fire UID must be 1–30 characters."))
         }
         return runCatching {
+            val existingUidUser = userDao.getUserByFfUid(cleanUid)
+            if (existingUidUser != null && existingUidUser.userId != userId) {
+                throw IllegalArgumentException(
+                    "Free Fire UID $cleanUid is already used by User ID ${existingUidUser.userId}."
+                )
+            }
             val user = userDao.getUserById(userId) ?: error("User not found.")
             userDao.updateUser(user.copy(playerName = cleanName, ffUid = cleanUid))
         }

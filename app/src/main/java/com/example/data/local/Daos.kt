@@ -19,6 +19,12 @@ interface UserDao {
     @Query("SELECT * FROM users WHERE userId = :userId LIMIT 1")
     suspend fun getUserById(userId: String): UserEntity?
 
+    @Query("SELECT * FROM users WHERE sequenceNumber = :sequenceNumber LIMIT 1")
+    suspend fun getUserBySequenceNumber(sequenceNumber: Long): UserEntity?
+
+    @Query("SELECT * FROM users WHERE LOWER(TRIM(ffUid)) = LOWER(TRIM(:ffUid)) LIMIT 1")
+    suspend fun getUserByFfUid(ffUid: String): UserEntity?
+
     @Query("SELECT MAX(sequenceNumber) FROM users")
     fun observeMaxSequenceNumber(): Flow<Long?>
 

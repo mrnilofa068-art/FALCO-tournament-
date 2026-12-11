@@ -4,7 +4,10 @@ import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "users")
+@Entity(
+    tableName = "users",
+    indices = [Index(value = ["sequenceNumber"], unique = true)]
+)
 data class UserEntity(
     @PrimaryKey val userId: String,
     val sequenceNumber: Long,
