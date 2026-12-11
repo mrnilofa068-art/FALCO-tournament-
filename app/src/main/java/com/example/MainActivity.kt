@@ -119,6 +119,7 @@ import com.example.ui.theme.SlateSurface
 import com.example.ui.theme.TextPrimary
 import com.example.ui.theme.TextSecondary
 import com.google.firebase.Firebase
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
@@ -141,6 +142,15 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun FlcoTournamentApp() {
     val context = LocalContext.current
+    val isFirebaseReady = remember(context) {
+        FirebaseApp.getApps(context).isNotEmpty() ||
+            runCatching { FirebaseApp.initializeApp(context) }.getOrNull() != null
+    }
+    if (!isFirebaseReady) {
+        MissingFirebaseConfigScreen()
+        return
+    }
+
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
 
@@ -258,6 +268,48 @@ fun FlcoTournamentApp() {
                     )
                 }
             )
+        }
+    }
+}
+
+@Composable
+private fun MissingFirebaseConfigScreen() {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = SlateSurface),
+            shape = RoundedCornerShape(20.dp),
+            border = BorderStroke(1.dp, CrimsonAlert.copy(alpha = 0.65f))
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Shield,
+                    contentDescription = null,
+                    tint = EmberOrangeBright,
+                    modifier = Modifier.size(40.dp)
+                )
+                Text(
+                    text = "Firebase Config Missing",
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = TextPrimary,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    text = "This APK was built without app/google-services.json. Upload app/google-services.json to your GitHub app/ folder and rebuild the APK, or generate the APK directly from AI Studio.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
     }
 }
